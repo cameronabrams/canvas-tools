@@ -56,6 +56,8 @@ class FakeCanvas:
         if path not in self.routes:
             return self._send(h, 404, {"errors": [{"message": "The specified resource does not exist."}]})
         data = self.routes[path]
+        if callable(data):
+            data = data(query)
         if not isinstance(data, list):
             return self._send(h, 200, data)
         per_page = int(query.get("per_page", ["10"])[0])

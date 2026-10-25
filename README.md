@@ -59,6 +59,10 @@ columns), and `snapshot.json` with the raw assignments, enrollments,
 submissions, comments and rubric assessments. Both contain student records:
 keep them out of git (`.gitignore` excludes `gradebook-*/`) and shared folders.
 
+To try it in a sandbox course with no students, use Canvas's **Student View**
+to submit work as the Test Student, then export with `--include-test-student`.
+Unpublished courses export the same as published ones.
+
 Anything that writes to a course changes a live Canvas instance; future write
 tools will default to a dry run, and are best tried against a test instance first.
 

@@ -14,4 +14,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `canvas-tools courses`: list your courses and their IDs.
 - `canvas-tools export gradebook <course>`: read-only snapshot of a course gradebook to a Canvas-layout `gradebook.csv` plus a raw `snapshot.json` (assignments, enrollments and course grades, submissions with comments and rubric assessments, custom columns).
 - The default Canvas URL is `https://drexel.instructure.com`. `canvas.drexel.edu` is Drexel's landing page, not Canvas: its `/profile/settings` and `/api/v1` return 404. `auth login` now checks that a URL serves the Canvas API before sending you to its settings page.
+- `export gradebook --include-test-student` includes Student View's Test Student, for trying the export in a sandbox course. Teachers, TAs and observers are never included.
 - A standard-library Canvas client with Link-header pagination and backoff on throttling (429, or 403 "Rate Limit Exceeded").

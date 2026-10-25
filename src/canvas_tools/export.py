@@ -11,9 +11,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-def fetch_gradebook(canvas, course_id):
+STUDENT = "StudentEnrollment"
+# Canvas's Student View "Test Student". The REST docs do not list this type, so
+# enrollments are fetched unfiltered and sorted here rather than asked for by type.
+TEST_STUDENT = "StudentViewEnrollment"
+
+SUBMISSION_PARAMS = {"grouped": True, "include[]": ["submission_comments", "rubric_assessment"]}
+
+
+def fetch_gradebook(canvas, course_id, include_test_student=False):
     """Everything a gradebook backup needs, as plain JSON-able data."""
     course = f"courses/{course_id}"
+    wanted = {STUDENT, TEST_STUDENT} if include_test_student else {STUDENT}
     snapshot = {
         "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "base_url": canvas.base_url,
@@ -21,20 +30,25 @@ def fetch_gradebook(canvas, course_id):
         "sections": canvas.get_all(f"{course}/sections"),
         "assignment_groups": canvas.get_all(f"{course}/assignment_groups"),
         "assignments": canvas.get_all(f"{course}/assignments", {"include[]": ["all_dates"]}),
-        "enrollments": canvas.get_all(
-            f"{course}/enrollments",
-            {"type[]": ["StudentEnrollment"], "state[]": ["active", "completed", "inactive"]},
-        ),
+        "enrollments": [
+            e for e in canvas.get_all(
+                f"{course}/enrollments", {"state[]": ["active", "completed", "inactive", "invited"]}
+            )
+            if e.get("type") in wanted
+        ],
         "submissions": canvas.get_all(
-            f"{course}/students/submissions",
-            {
-                "student_ids[]": ["all"],
-                "grouped": True,
-                "include[]": ["submission_comments", "rubric_assessment"],
-            },
+            f"{course}/students/submissions", dict(SUBMISSION_PARAMS, **{"student_ids[]": ["all"]})
         ),
         "custom_columns": [],
     }
+    # "all" may leave out the test student; ask for anyone missing by ID.
+    have = {g["user_id"] for g in snapshot["submissions"]}
+    missing = sorted({e["user_id"] for e in snapshot["enrollments"]} - have)
+    if missing:
+        snapshot["submissions"] += canvas.get_all(
+            f"{course}/students/submissions",
+            dict(SUBMISSION_PARAMS, **{"student_ids[]": [str(m) for m in missing]}),
+        )
     for column in canvas.get_all(f"{course}/custom_gradebook_columns"):
         column["data"] = canvas.get_all(f"{course}/custom_gradebook_columns/{column['id']}/data")
         snapshot["custom_columns"].append(column)

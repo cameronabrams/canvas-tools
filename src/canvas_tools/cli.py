@@ -133,7 +133,7 @@ def cmd_courses(args):
 def cmd_export_gradebook(args):
     canvas = _canvas(args)
     print(f"Fetching gradebook for course {args.course} from {canvas.base_url}...", file=sys.stderr)
-    snapshot = fetch_gradebook(canvas, args.course)
+    snapshot = fetch_gradebook(canvas, args.course, include_test_student=args.include_test_student)
     out = write_export(snapshot, args.out or default_out_dir(snapshot))
     n_students = len({e["user_id"] for e in snapshot["enrollments"]})
     print(f"Wrote {out}/gradebook.csv and {out}/snapshot.json "
@@ -167,6 +167,8 @@ def build_parser():
     gb = export_sub.add_parser("gradebook", help="snapshot a course gradebook to CSV + JSON")
     gb.add_argument("course", help="course ID, or sis_course_id:<id>")
     gb.add_argument("-o", "--out", help="output directory (default: gradebook-<code>-<timestamp>)")
+    gb.add_argument("--include-test-student", action="store_true",
+                    help="include Student View's Test Student (useful in a sandbox course)")
     gb.set_defaults(func=cmd_export_gradebook)
     return p
 
