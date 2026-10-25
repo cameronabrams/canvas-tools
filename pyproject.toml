@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "canvas-tools"
+version = "0.0.0"
+description = "Tools built on the Canvas LMS REST API."
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Cameron F. Abrams" }]
+
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/canvas_tools"]

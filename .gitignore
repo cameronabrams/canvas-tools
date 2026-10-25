@@ -1,0 +1,17 @@
+# Secrets: Canvas API tokens must never be committed
+.env
+.env.*
+*.token
+canvas_token*
+config.local.*
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
