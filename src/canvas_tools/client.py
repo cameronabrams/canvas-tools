@@ -52,6 +52,25 @@ def parse_link_header(header):
     return {rel: url for url, rel in _LINK_RE.findall(header)}
 
 
+def looks_like_canvas(base_url, timeout=15):
+    """True if base_url serves the Canvas API.
+
+    Asked without a token, Canvas answers /api/v1/users/self with a JSON 401 and
+    its own x-canvas-meta / x-request-context-id headers. A landing page or a
+    vanity domain that only links to Canvas (canvas.drexel.edu) does not.
+    """
+    req = urllib.request.Request(base_url.rstrip("/") + "/api/v1/users/self",
+                                 headers={"Accept": "application/json", "User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            headers = resp.headers
+    except urllib.error.HTTPError as e:
+        headers = e.headers
+    except (urllib.error.URLError, OSError):
+        return False
+    return bool(headers.get("x-canvas-meta") or headers.get("x-request-context-id"))
+
+
 def _is_throttled(status, body):
     # The docs say "429 Forbidden (Rate Limit Exceeded)"; older Canvas sent 403.
     return status == 429 or (status == 403 and "rate limit exceeded" in body.lower())

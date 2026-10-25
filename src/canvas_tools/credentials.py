@@ -18,7 +18,7 @@ import stat
 from pathlib import Path
 
 KEYRING_SERVICE = "canvas-tools"
-DEFAULT_BASE_URL = "https://canvas.drexel.edu"
+DEFAULT_BASE_URL = "https://drexel.instructure.com"
 
 
 class CredentialError(Exception):

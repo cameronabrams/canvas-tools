@@ -20,8 +20,8 @@ Items marked **[inferred]** are my reading of the docs, not something they state
 
 ### Drexel instance (confirmed)
 
-- **Primary URL:** `https://canvas.drexel.edu`.
-- **Alternate URL:** `https://drexel.instructure.com`.
+- **Canvas (UI and API):** `https://drexel.instructure.com`. Use this for tokens and API calls.
+- **`https://canvas.drexel.edu` is NOT Canvas.** It is a Drexel landing page (an IIS site titled "Drexel Canvas") that links to Canvas. `/profile/settings` and `/api/v1/...` there return 404. Checked 2026-10-25: `drexel.instructure.com/api/v1/users/self` without a token returns a Canvas JSON 401 with `x-canvas-meta` headers; the same path on `canvas.drexel.edu` returns an IIS 404 page.
   - Sources: Drexel CCI support <https://support.cci.drexel.edu/canvas/> and the Provost announcement <https://drexel.edu/provost/news-events/announcements/2026/january/drexel-moving-to-canvas>.
   - Use the same host consistently. The OAuth docs warn that a token issued on one Canvas domain can 401 on another (see §1).
 - **Migration timeline** (Provost announcement):
@@ -97,7 +97,7 @@ Sources:
 ### Handling secrets in this repo
 
 - Treat a token as **equivalent to a password**. The docs say this explicitly.
-- Never commit a token. Load it from an environment variable (for example `CANVAS_API_TOKEN`, with `CANVAS_BASE_URL=https://canvas.drexel.edu`) or from a config file outside the repo (for example `~/.config/canvas-tools/config.toml` with mode 600).
+- Never commit a token. Load it from an environment variable (for example `CANVAS_API_TOKEN`, with `CANVAS_BASE_URL=https://drexel.instructure.com`) or from a config file outside the repo (for example `~/.config/canvas-tools/config.toml` with mode 600).
 - Add `.env` to `.gitignore`.
 - Never put a token in a URL. Use the header.
 - Give tokens a purpose and an expiry so you can audit and revoke them later.

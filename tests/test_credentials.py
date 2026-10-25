@@ -75,3 +75,17 @@ def test_logout_forgets_token(fake, monkeypatch):
     assert cli.main(["auth", "logout"]) == 0
     with pytest.raises(credentials.CredentialError, match="auth login"):
         credentials.resolve_token(fake.base_url)
+
+
+def test_login_refuses_a_url_that_is_not_canvas(monkeypatch, tmp_path):
+    # A plain web server standing in for a landing page such as canvas.drexel.edu.
+    import http.server, threading
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr("sys.stdin", io.StringIO(GOOD_TOKEN + "\n"))
+        url = f"http://127.0.0.1:{srv.server_port}"
+        assert cli.main(["--base-url", url, "auth", "login", "--token-stdin"]) == 1
+    finally:
+        srv.shutdown()
+    assert not credentials.credentials_path().exists()

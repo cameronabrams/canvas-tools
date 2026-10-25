@@ -7,7 +7,7 @@ import sys
 import webbrowser
 
 from . import credentials
-from .client import AuthError, Canvas, CanvasError
+from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 
 TOKEN_STEPS = """\
@@ -50,6 +50,13 @@ def cmd_auth_login(args):
         default = credentials.resolve_base_url()
         entered = input(f"Canvas URL [{default}]: ").strip()
         base_url = credentials.normalize_base_url(entered) if entered else default
+
+    if not looks_like_canvas(base_url):
+        print(f"{base_url} does not answer like a Canvas server (no Canvas API at\n"
+              f"{base_url}/api/v1). Use the address your browser shows once you are\n"
+              f"inside Canvas, e.g. https://<school>.instructure.com, and pass it with\n"
+              f"--base-url. Nothing saved.", file=sys.stderr)
+        return 1
 
     if args.token_stdin:
         token = sys.stdin.readline().strip()

@@ -35,6 +35,7 @@ class FakeCanvas:
         raw = json.dumps(body).encode()
         h.send_response(status)
         h.send_header("Content-Type", "application/json")
+        h.send_header("X-Request-Context-Id", "fake")
         for k, v in headers:
             h.send_header(k, v)
         h.send_header("Content-Length", str(len(raw)))

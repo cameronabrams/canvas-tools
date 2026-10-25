@@ -29,7 +29,8 @@ canvas-tools auth status    # who the token belongs to, where it is stored, when
 canvas-tools auth logout    # forget it locally (revoke it in Canvas too, if you are done with it)
 ```
 
-`auth login` asks for your Canvas URL (default `https://canvas.drexel.edu`),
+`auth login` asks for your Canvas URL (default `https://drexel.instructure.com`;
+`canvas.drexel.edu` is Drexel's landing page, not Canvas, and has no API),
 reads the token at a hidden prompt, checks it against Canvas, and only then
 stores it:
 

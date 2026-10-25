@@ -13,4 +13,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `canvas-tools auth login|status|logout`: create a Canvas API token with guided steps, verify it against Canvas before storing it, and keep it in the OS keyring (optional `keyring` extra) or an owner-only `~/.config/canvas-tools/credentials.json`. `CANVAS_API_TOKEN`/`CANVAS_BASE_URL` override for scripts; tokens are stored per Canvas URL.
 - `canvas-tools courses`: list your courses and their IDs.
 - `canvas-tools export gradebook <course>`: read-only snapshot of a course gradebook to a Canvas-layout `gradebook.csv` plus a raw `snapshot.json` (assignments, enrollments and course grades, submissions with comments and rubric assessments, custom columns).
+- The default Canvas URL is `https://drexel.instructure.com`. `canvas.drexel.edu` is Drexel's landing page, not Canvas: its `/profile/settings` and `/api/v1` return 404. `auth login` now checks that a URL serves the Canvas API before sending you to its settings page.
 - A standard-library Canvas client with Link-header pagination and backoff on throttling (429, or 403 "Rate Limit Exceeded").
