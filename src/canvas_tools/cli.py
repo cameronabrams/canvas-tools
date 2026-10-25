@@ -1,0 +1,179 @@
+"""Command-line entry point: canvas-tools <command> ..."""
+
+import argparse
+import getpass
+import socket
+import sys
+import webbrowser
+
+from . import credentials
+from .client import AuthError, Canvas, CanvasError
+from .export import default_out_dir, fetch_gradebook, write_export
+
+TOKEN_STEPS = """\
+To create a token:
+  1. Open {url}
+  2. Under "Approved Integrations", click "+ New Access Token".
+  3. Purpose: something you will recognise later, e.g. "canvas-tools on {host}".
+     Expires: set a date (end of term is sensible); you can make a new one then.
+  4. Click "Generate Token" and copy it. Canvas shows it only once.
+"""
+
+
+def _canvas(args):
+    base_url = credentials.resolve_base_url(args.base_url)
+    token, _ = credentials.resolve_token(base_url)
+    return Canvas(base_url, token)
+
+
+def _token_expiry(canvas, token, user_id):
+    """Best effort: this token's expires_at, from the user's token list."""
+    try:
+        tokens = canvas.get_all(f"users/{user_id}/user_generated_tokens")
+    except CanvasError:
+        return None
+    for t in tokens:
+        hint = t.get("token_hint") or ""
+        if hint and token.startswith(hint):
+            return t
+    return None
+
+
+# ── auth ──────────────────────────────────────────────────────────────────────
+
+def cmd_auth_login(args):
+    if args.base_url:
+        base_url = credentials.normalize_base_url(args.base_url)
+    elif args.token_stdin:
+        base_url = credentials.resolve_base_url()
+    else:
+        default = credentials.resolve_base_url()
+        entered = input(f"Canvas URL [{default}]: ").strip()
+        base_url = credentials.normalize_base_url(entered) if entered else default
+
+    if args.token_stdin:
+        token = sys.stdin.readline().strip()
+    else:
+        settings_url = f"{base_url}/profile/settings"
+        host = socket.gethostname()
+        print(TOKEN_STEPS.format(url=settings_url, host=host))
+        if not args.no_browser:
+            try:
+                webbrowser.open(settings_url)
+            except Exception:
+                pass
+        token = getpass.getpass("Paste the token (input is hidden): ").strip()
+    if not token:
+        print("No token entered; nothing saved.", file=sys.stderr)
+        return 1
+
+    canvas = Canvas(base_url, token)
+    try:
+        me = canvas.whoami()
+    except CanvasError as e:
+        print(f"Canvas did not accept the token; nothing saved.\n  {e}", file=sys.stderr)
+        return 1
+    where = credentials.save_token(base_url, token, use_keyring=not args.no_keyring)
+    print(f"Logged in to {base_url} as {me.get('name')} (user {me.get('id')}).")
+    print(f"Token {credentials.mask(token)} saved to {where}.")
+    return 0
+
+
+def cmd_auth_status(args):
+    base_url = credentials.resolve_base_url(args.base_url)
+    token, source = credentials.resolve_token(base_url)
+    print(f"Canvas:  {base_url}")
+    print(f"Token:   {credentials.mask(token)}  (from {source})")
+    canvas = Canvas(base_url, token)
+    me = canvas.whoami()
+    print(f"User:    {me.get('name')} (user {me.get('id')})")
+    info = _token_expiry(canvas, token, me["id"])
+    if info:
+        print(f"Purpose: {info.get('purpose') or '-'}")
+        print(f"Expires: {info.get('expires_at') or 'never (consider setting an expiry)'}")
+    else:
+        print("Expires: unknown (could not match this token in your token list)")
+    return 0
+
+
+def cmd_auth_logout(args):
+    base_url = credentials.resolve_base_url(args.base_url)
+    removed = credentials.delete_token(base_url)
+    if removed:
+        print(f"Removed the stored token for {base_url} from: {', '.join(removed)}.")
+    else:
+        print(f"No stored token for {base_url}.")
+    print("This only forgets it locally. To revoke it, delete it in Canvas under\n"
+          f"Approved Integrations: {base_url}/profile/settings")
+    return 0
+
+
+# ── courses / export ──────────────────────────────────────────────────────────
+
+def cmd_courses(args):
+    canvas = _canvas(args)
+    params = {"include[]": ["term"], "state[]": ["available", "unpublished", "completed"]}
+    if not args.all:
+        params["enrollment_type"] = "teacher"
+    for c in canvas.get_all("courses", params):
+        if "name" not in c:  # access-restricted courses come back as bare ids
+            continue
+        term = (c.get("term") or {}).get("name", "")
+        print(f"{c['id']:>8}  {c.get('course_code', ''):<20}  {term:<20}  {c['name']}")
+    return 0
+
+
+def cmd_export_gradebook(args):
+    canvas = _canvas(args)
+    print(f"Fetching gradebook for course {args.course} from {canvas.base_url}...", file=sys.stderr)
+    snapshot = fetch_gradebook(canvas, args.course)
+    out = write_export(snapshot, args.out or default_out_dir(snapshot))
+    n_students = len({e["user_id"] for e in snapshot["enrollments"]})
+    print(f"Wrote {out}/gradebook.csv and {out}/snapshot.json "
+          f"({n_students} students, {len(snapshot['assignments'])} assignments).")
+    print("These files contain student records: keep them out of git and shared folders.",
+          file=sys.stderr)
+    return 0
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="canvas-tools", description=__doc__)
+    p.add_argument("--base-url", help="Canvas URL (default: $CANVAS_BASE_URL, then the one saved at login)")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    auth = sub.add_parser("auth", help="obtain, check or forget the API token")
+    auth_sub = auth.add_subparsers(dest="auth_command", required=True)
+    login = auth_sub.add_parser("login", help="create and store a token")
+    login.add_argument("--token-stdin", action="store_true", help="read the token from stdin")
+    login.add_argument("--no-keyring", action="store_true", help="store in the credentials file even if a keyring is available")
+    login.add_argument("--no-browser", action="store_true", help="do not open the Canvas settings page")
+    login.set_defaults(func=cmd_auth_login)
+    auth_sub.add_parser("status", help="show the token in use and who it belongs to").set_defaults(func=cmd_auth_status)
+    auth_sub.add_parser("logout", help="forget the stored token").set_defaults(func=cmd_auth_logout)
+
+    courses = sub.add_parser("courses", help="list your courses and their IDs")
+    courses.add_argument("--all", action="store_true", help="include courses you are not teaching")
+    courses.set_defaults(func=cmd_courses)
+
+    export = sub.add_parser("export", help="read-only exports")
+    export_sub = export.add_subparsers(dest="export_command", required=True)
+    gb = export_sub.add_parser("gradebook", help="snapshot a course gradebook to CSV + JSON")
+    gb.add_argument("course", help="course ID, or sis_course_id:<id>")
+    gb.add_argument("-o", "--out", help="output directory (default: gradebook-<code>-<timestamp>)")
+    gb.set_defaults(func=cmd_export_gradebook)
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except (credentials.CredentialError, AuthError, CanvasError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -15,3 +15,7 @@ venv/
 dist/
 build/
 .pytest_cache/
+
+# Exports hold student records (FERPA): never commit them
+gradebook-*/
+exports/

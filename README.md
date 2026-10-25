@@ -3,33 +3,63 @@
 > Tools built on the Canvas LMS (Instructure) REST API
 
 canvas-tools is a collection of command-line utilities for instructors working
-with Canvas courses through its REST API: gradebook, assignments, quizzes and
-files. It is at an early stage; the tools themselves are still to be written.
+with Canvas courses through its REST API. It is at an early stage: today it
+manages your API token and exports gradebooks; tools that write to Canvas
+(bulk grade upload, due-date shifting, assignment and quiz creation) come next.
+
+- `canvas-tools auth` gets, checks and forgets your Canvas API token
+- `canvas-tools courses` lists your courses and their IDs
+- `canvas-tools export gradebook` snapshots a course gradebook to CSV + JSON (read-only)
+
+No third-party dependencies; Python 3.10+.
 
 ## Install
 
 ```bash
 git clone git@github.com:cameronabrams/canvas-tools.git
 cd canvas-tools
-pip install -e .
+pip install -e .            # or: pip install -e '.[keyring]' to store the token in the OS keyring
 ```
 
-## Authentication
-
-The tools talk to Canvas with a personal access token (Canvas → Account →
-Settings → Approved Integrations → New Access Token). Treat the token as a
-password: keep it in an environment variable or a config file outside the
-repository, and never commit it. `.gitignore` excludes `.env`, `*.token` and
-`secrets/` as a backstop, not as a place to keep it.
+## Your API token
 
 ```bash
-export CANVAS_BASE_URL=https://canvas.drexel.edu   # or your institution's Canvas
-export CANVAS_API_TOKEN=...   # never commit this
+canvas-tools auth login     # opens Canvas's settings page and walks you through making a token
+canvas-tools auth status    # who the token belongs to, where it is stored, when it expires
+canvas-tools auth logout    # forget it locally (revoke it in Canvas too, if you are done with it)
 ```
 
-Anything that writes to a course (grades, assignments, files) changes a live
-Canvas instance; try it against your institution's Canvas test or beta
-environment first where you can.
+`auth login` asks for your Canvas URL (default `https://canvas.drexel.edu`),
+reads the token at a hidden prompt, checks it against Canvas, and only then
+stores it:
+
+- in the OS keyring, if the `keyring` extra is installed and has a working backend;
+- otherwise in `~/.config/canvas-tools/credentials.json`, created mode `600` in a
+  `700` directory. canvas-tools refuses to read it if it becomes readable by others.
+
+`CANVAS_API_TOKEN` and `CANVAS_BASE_URL` in the environment override what is
+stored, for scripts. Tokens are kept per Canvas URL, so a beta or test instance
+(`--base-url https://<school>.beta.instructure.com`) can have its own.
+
+Treat the token as a password: it can do anything you can do in Canvas. Give it
+an expiry when you create it, never paste it into a chat or commit it, and
+delete it in Canvas (Account → Settings → Approved Integrations) when done.
+
+## Exporting a gradebook
+
+```bash
+canvas-tools courses                          # find the course ID
+canvas-tools export gradebook 123456          # -> gradebook-<code>-<timestamp>/
+```
+
+The output folder holds `gradebook.csv`, in the column layout of Canvas's own
+gradebook export (scores, `EX` for excused, current/final scores and custom
+columns), and `snapshot.json` with the raw assignments, enrollments,
+submissions, comments and rubric assessments. Both contain student records:
+keep them out of git (`.gitignore` excludes `gradebook-*/`) and shared folders.
+
+Anything that writes to a course changes a live Canvas instance; future write
+tools will default to a dry run, and are best tried against a test instance first.
 
 ## Documentation
 

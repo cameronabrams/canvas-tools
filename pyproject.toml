@@ -13,7 +13,15 @@ authors = [{ name = "Cameron F. Abrams" }]
 dependencies = []
 
 [project.optional-dependencies]
+keyring = ["keyring"]
 test = ["pytest"]
+
+[project.scripts]
+canvas-tools = "canvas_tools.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/canvas_tools"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
