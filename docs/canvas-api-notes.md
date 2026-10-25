@@ -66,7 +66,7 @@ Sources:
   - The Token object has `expires_at`, which is null if it never expires.
   - Regenerating an expired token requires a new expiration date.
 - **Policy restriction:** you must not ask other users to generate a PAT and paste it into your app. That violates the API Policy. Anything used by multiple users **must** use OAuth2. A PAT is fine for the instructor's own scripts.
-- **Institution restrictions:** the institution can restrict or disable user-generated tokens. **[uncertain]** Whether Drexel does is unknown; check with Drexel IT.
+- **Institution restrictions:** the institution can restrict or disable user-generated tokens. **Drexel allows them** (confirmed 2026-10-25: an instructor generated one at drexel.instructure.com/profile/settings and it authenticated).
 - **Token management API:**
   - `GET /api/v1/users/:user_id/user_generated_tokens` (max `per_page=100`)
   - `GET|PUT|DELETE /api/v1/users/:user_id/tokens/:id`, where `:id` can be the `token_hint`
