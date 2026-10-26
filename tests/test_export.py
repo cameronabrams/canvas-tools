@@ -11,10 +11,12 @@ def course_routes():
     return {
         c: {"id": 42, "name": "Thermo", "course_code": "CHE 206"},
         f"{c}/sections": [{"id": 1, "name": "001"}, {"id": 2, "name": "002"}],
-        f"{c}/assignment_groups": [{"id": 9, "name": "Homework"}],
+        f"{c}/assignment_groups": [{"id": 9, "name": "Homework", "position": 1},
+                                   {"id": 8, "name": "Exams", "position": 2}],
         f"{c}/assignments": [
-            {"id": 101, "name": "HW 2", "position": 2, "points_possible": 10},
-            {"id": 100, "name": "HW 1", "position": 1, "points_possible": 10},
+            {"id": 102, "name": "Exam", "position": 1, "assignment_group_id": 8, "points_possible": 100},
+            {"id": 101, "name": "HW 2", "position": 2, "assignment_group_id": 9, "points_possible": 10},
+            {"id": 100, "name": "HW 1", "position": 1, "assignment_group_id": 9, "points_possible": 10},
         ],
         f"{c}/enrollments": [
             {"user_id": 1, "type": "TeacherEnrollment", "course_section_id": 1, "user": student(1, "Prof", "t1")},
@@ -57,11 +59,11 @@ def test_export_gradebook_writes_canvas_shaped_csv(tmp_path, monkeypatch):
         fake.close()
     rows = list(csv.reader(open(out / "gradebook.csv")))
     assert rows[0] == ["Student", "ID", "SIS User ID", "SIS Login ID", "Section", "Notes",
-                       "HW 1 (100)", "HW 2 (101)",
+                       "HW 1 (100)", "HW 2 (101)", "Exam (102)",
                        "Current Score", "Final Score", "Current Grade", "Final Grade"]
-    assert rows[1][6:8] == ["10", "10"]
-    assert rows[2] == ["Al, Cy", "6", "s6", "s6@x.edu", "001, 002", "", "7", "EX", "", "", "", ""]
-    assert rows[3] == ["Bo, Ann", "5", "s5", "s5@x.edu", "001", "lab A", "9", "", "85.0", "80.0", "B", "B-"]
+    assert rows[1][6:9] == ["10", "10", "100"]
+    assert rows[2] == ["Al, Cy", "6", "s6", "s6@x.edu", "001, 002", "", "7", "EX", "", "", "", "", ""]
+    assert rows[3] == ["Bo, Ann", "5", "s5", "s5@x.edu", "001", "lab A", "9", "", "", "85.0", "80.0", "B", "B-"]
     assert (out / "snapshot.json").exists()
     # Every request carried the token in the header, never the URL.
     assert all("access_token" not in q for _, q, _ in fake.requests)

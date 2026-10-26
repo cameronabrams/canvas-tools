@@ -70,7 +70,10 @@ def gradebook_rows(snapshot):
     Row 1 is the header, row 2 is points possible, then one row per student.
     Assignment columns are headed "Name (id)" as Canvas does it.
     """
-    assignments = sorted(snapshot["assignments"], key=lambda a: (a.get("position") or 0, a["id"]))
+    # Canvas orders the gradebook by assignment group, then position within the group.
+    group_pos = {g["id"]: g.get("position") or 0 for g in snapshot["assignment_groups"]}
+    assignments = sorted(snapshot["assignments"], key=lambda a: (
+        group_pos.get(a.get("assignment_group_id"), 0), a.get("position") or 0, a["id"]))
     sections = {s["id"]: s["name"] for s in snapshot["sections"]}
     columns = [c for c in snapshot["custom_columns"] if not c.get("hidden")]
     column_data = {

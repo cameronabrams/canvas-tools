@@ -16,4 +16,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The default Canvas URL is `https://drexel.instructure.com`. `canvas.drexel.edu` is Drexel's landing page, not Canvas: its `/profile/settings` and `/api/v1` return 404. `auth login` now checks that a URL serves the Canvas API before sending you to its settings page.
 - `export gradebook --include-test-student` includes Student View's Test Student, for trying the export in a sandbox course. Teachers, TAs and observers are never included.
 - `canvas-tools sandbox seed|clean <course>`: create `[sandbox]` assignments, a gradebook column and Test Student submissions, grades, a comment and an excusal in a sandbox course, and delete them again. Dry run unless `--apply`; refuses courses with real students.
+- Gradebook CSV columns follow Canvas's order: by assignment group, then position within the group.
 - A standard-library Canvas client with Link-header pagination and backoff on throttling (429, or 403 "Rate Limit Exceeded").
