@@ -17,4 +17,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `export gradebook --include-test-student` includes Student View's Test Student, for trying the export in a sandbox course. Teachers, TAs and observers are never included.
 - `canvas-tools sandbox seed|clean <course>`: create `[sandbox]` assignments, a gradebook column and Test Student submissions, grades, a comment and an excusal in a sandbox course, and delete them again. Dry run unless `--apply`; refuses courses with real students.
 - Gradebook CSV columns follow Canvas's order: by assignment group, then position within the group.
+- `auth status` finds the token's entry by its `visible_token` prefix (Canvas returns an empty `token_hint`), and shows its expiry, days left, a warning inside 14 days, and when it was last used.
 - A standard-library Canvas client with Link-header pagination and backoff on throttling (429, or 403 "Rate Limit Exceeded").

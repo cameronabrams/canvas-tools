@@ -22,7 +22,10 @@ def fake():
     f = FakeCanvas({
         "users/self": {"id": 7, "name": "Prof"},
         "users/7/user_generated_tokens": [
-            {"token_hint": "1234~", "purpose": "canvas-tools", "expires_at": "2027-06-30T00:00:00Z"},
+            # The shape drexel.instructure.com returns: no hint, a visible prefix.
+            {"token_hint": "", "visible_token": "9999~zzzzz...", "purpose": "other", "expires_at": None},
+            {"token_hint": "", "visible_token": GOOD_TOKEN[:11] + "...", "purpose": "canvas-tools",
+             "expires_at": "2027-06-30T00:00:00Z"},
         ],
     })
     yield f
@@ -89,3 +92,11 @@ def test_login_refuses_a_url_that_is_not_canvas(monkeypatch, tmp_path):
     finally:
         srv.shutdown()
     assert not credentials.credentials_path().exists()
+
+
+def test_expiry_note():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 25, tzinfo=timezone.utc)
+    assert "never" in cli._expiry_note(None, now)
+    assert "in 6 days: make a new token" in cli._expiry_note("2026-12-31T05:00:00Z", now)
+    assert "EXPIRED" in cli._expiry_note("2026-12-01T00:00:00Z", now)

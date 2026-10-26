@@ -70,6 +70,7 @@ Sources:
 - **Token management API:**
   - `GET /api/v1/users/:user_id/user_generated_tokens` (max `per_page=100`)
   - `GET|PUT|DELETE /api/v1/users/:user_id/tokens/:id`, where `:id` can be the `token_hint`
+  - **Observed at Drexel (2026-10-26):** `token_hint` comes back empty; an undocumented `visible_token` holds the token's first 11 characters plus a literal `...`, and is what `auth status` matches on. Entries also carry `last_used_at`.
   - `POST /api/v1/users/:user_id/tokens` with `token[purpose]`, `token[expires_at]` and `token[scopes][]`
   - `PUT` with `token[regenerate]=true` rotates the token value.
 

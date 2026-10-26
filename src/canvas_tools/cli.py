@@ -5,6 +5,7 @@ import getpass
 import socket
 import sys
 import webbrowser
+from datetime import datetime, timezone
 
 from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
@@ -27,17 +28,37 @@ def _canvas(args):
     return Canvas(base_url, token)
 
 
-def _token_expiry(canvas, token, user_id):
-    """Best effort: this token's expires_at, from the user's token list."""
+def _token_prefix(t):
+    """The leading characters of a token that Canvas reveals in its token list.
+
+    Canvas (drexel.instructure.com, 2026-10) returns an empty token_hint and an
+    undocumented visible_token: the token's first 11 characters plus a literal
+    "...". The documented token_hint is kept as a fallback.
+    """
+    visible = (t.get("visible_token") or "").rstrip(".").rstrip("\u2026")
+    return visible or t.get("token_hint") or ""
+
+
+def _token_info(canvas, token, user_id):
+    """Best effort: this token's entry in the user's token list, or None."""
     try:
         tokens = canvas.get_all(f"users/{user_id}/user_generated_tokens")
     except CanvasError:
         return None
-    for t in tokens:
-        hint = t.get("token_hint") or ""
-        if hint and token.startswith(hint):
-            return t
-    return None
+    matches = [t for t in tokens if _token_prefix(t) and token.startswith(_token_prefix(t))]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _expiry_note(expires_at, now=None):
+    if not expires_at:
+        return "never (consider setting an expiry)"
+    when = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+    days = (when - (now or datetime.now(timezone.utc))).days
+    if days < 0:
+        return f"{expires_at} (EXPIRED)"
+    if days < 14:
+        return f"{expires_at} (in {days} days: make a new token and run auth login)"
+    return f"{expires_at} (in {days} days)"
 
 
 # ── auth ──────────────────────────────────────────────────────────────────────
@@ -95,10 +116,12 @@ def cmd_auth_status(args):
     canvas = Canvas(base_url, token)
     me = canvas.whoami()
     print(f"User:    {me.get('name')} (user {me.get('id')})")
-    info = _token_expiry(canvas, token, me["id"])
+    info = _token_info(canvas, token, me["id"])
     if info:
         print(f"Purpose: {info.get('purpose') or '-'}")
-        print(f"Expires: {info.get('expires_at') or 'never (consider setting an expiry)'}")
+        print(f"Expires: {_expiry_note(info.get('expires_at'))}")
+        if info.get("last_used_at"):
+            print(f"Used:    {info['last_used_at']}")
     else:
         print("Expires: unknown (could not match this token in your token list)")
     return 0
