@@ -10,6 +10,7 @@ manages your API token and exports gradebooks; tools that write to Canvas
 - `canvas-tools auth` gets, checks and forgets your Canvas API token
 - `canvas-tools courses` lists your courses and their IDs
 - `canvas-tools export gradebook` snapshots a course gradebook to CSV + JSON (read-only)
+- `canvas-tools grades upload` posts one assignment's scores from a CSV column, after showing exactly what will change
 - `canvas-tools sandbox` fills a sandbox course with test data for trying the tools, and removes it
 
 No third-party dependencies; Python 3.10+.
@@ -61,6 +62,30 @@ submissions, comments and rubric assessments. Both contain student records:
 keep them out of git (`.gitignore` excludes `gradebook-*/`) and shared folders.
 
 Unpublished courses export the same as published ones.
+
+## Uploading grades from a CSV
+
+```bash
+# preview: what would change, matched how, and which rows did not match
+canvas-tools grades upload 123456 grades.csv --score-column score --assignment "Exam 1"
+# send them
+canvas-tools grades upload 123456 grades.csv --score-column score --assignment "Exam 1" --apply
+```
+
+- **The assignment** comes from `--assignment` (ID or exact name), or from a
+  Canvas-style `Exam 1 (98765)` score column header, which is what
+  `pyaota grade --column-id` writes into.
+- **Students are matched** by whichever CSV column and Canvas field (Canvas
+  ID, SIS ID, login ID or email) agree on the most rows; the preview says which
+  and how many rows matched. `--id-column` and `--match` pin them. Leading zeros
+  and letter case are ignored.
+- **Cells**: a number of points, `EX` to excuse, or blank to leave alone.
+  `--comment-column` adds a comment per student.
+- **Safety**: without `--apply` nothing is sent. Grades that differ from ones
+  Canvas already holds are only changed with `--overwrite`. `--apply` refuses
+  while any row is unmatched, invalid or conflicting. After sending, it waits
+  for Canvas's background job and reads every grade back; a mismatch is
+  reported and the command exits non-zero.
 
 ## Test data for a sandbox course
 

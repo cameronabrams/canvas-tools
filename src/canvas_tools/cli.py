@@ -11,6 +11,7 @@ from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 from .sandbox import SandboxError, clean, seed
+from . import grades
 
 TOKEN_STEPS = """\
 To create a token:
@@ -173,6 +174,24 @@ def cmd_sandbox(args):
     return 0
 
 
+def cmd_grades_upload(args):
+    canvas = _canvas(args)
+    plan = grades.build_plan(
+        canvas, args.course, args.csv, args.score_column, assignment=args.assignment,
+        id_column=args.id_column, match=args.match, comment_column=args.comment_column,
+        include_test_student=args.include_test_student,
+    )
+    grades.show_plan(plan, args.overwrite)
+    if not args.apply:
+        print("Dry run: nothing was changed. Re-run with --apply to send the grades above"
+              + ("" if args.overwrite else " (changes to existing grades also need --overwrite)") + ".")
+        return 0
+    if plan.unmatched or plan.invalid or plan.duplicates:
+        print("Not applying: fix the unmatched, invalid or conflicting rows above first.", file=sys.stderr)
+        return 1
+    return 1 if grades.apply_plan(canvas, args.course, plan, overwrite=args.overwrite) else 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="canvas-tools", description=__doc__)
     p.add_argument("--base-url", help="Canvas URL (default: $CANVAS_BASE_URL, then the one saved at login)")
@@ -201,6 +220,23 @@ def build_parser():
                     help="include Student View's Test Student (useful in a sandbox course)")
     gb.set_defaults(func=cmd_export_gradebook)
 
+    gr = sub.add_parser("grades", help="grade uploads (writes)")
+    gr_sub = gr.add_subparsers(dest="grades_command", required=True)
+    up = gr_sub.add_parser("upload", help="post one assignment's scores from a CSV column")
+    up.add_argument("course", help="course ID")
+    up.add_argument("csv", help="CSV with a student ID column and a score column")
+    up.add_argument("--score-column", required=True,
+                    help='CSV column with the scores; a Canvas-style "Name (id)" header also names the assignment')
+    up.add_argument("--assignment", help="assignment ID or exact name (default: the ID in the score column header)")
+    up.add_argument("--id-column", help="CSV column identifying students (default: the one that matches best)")
+    up.add_argument("--match", choices=grades.MATCH_FIELDS,
+                    help="Canvas field the ID column holds (default: the one that matches best)")
+    up.add_argument("--comment-column", help="CSV column with a comment to add for each student")
+    up.add_argument("--include-test-student", action="store_true", help="also grade Student View's Test Student")
+    up.add_argument("--overwrite", action="store_true", help="also change grades Canvas already holds")
+    up.add_argument("--apply", action="store_true", help="send the grades (default: show the plan only)")
+    up.set_defaults(func=cmd_grades_upload)
+
     sandbox = sub.add_parser("sandbox", help="put test data into a sandbox course, or take it out (writes)")
     sandbox_sub = sandbox.add_subparsers(dest="sandbox_command", required=True)
     for name, text in [("seed", "create [sandbox] assignments and grade them for the Test Student"),
@@ -216,7 +252,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (credentials.CredentialError, AuthError, CanvasError, SandboxError) as e:
+    except (credentials.CredentialError, AuthError, CanvasError, SandboxError, grades.GradeUploadError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

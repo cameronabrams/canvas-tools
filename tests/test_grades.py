@@ -1,0 +1,134 @@
+import pytest
+
+from canvas_tools import cli, grades
+
+from fake_canvas import GOOD_TOKEN, FakeCanvas
+from fake_course import FakeCourse
+
+
+@pytest.fixture
+def course():
+    c = FakeCourse(real_students=3)
+    c.groups[1] = {"id": 1, "name": "Exams"}
+    c.assignments[7] = {"id": 7, "name": "Exam 1", "points_possible": 100.0,
+                        "assignment_group_id": 1, "published": True, "position": 1}
+    c.subs[(7, 501)] = {"assignment_id": 7, "score": 60.0}   # S1 already graded
+    return c
+
+
+@pytest.fixture
+def run(monkeypatch, capsys):
+    monkeypatch.setenv("CANVAS_API_TOKEN", GOOD_TOKEN)
+    monkeypatch.setattr(grades.time, "sleep", lambda s: None)
+    servers = []
+
+    def run(course, *argv):
+        fake = FakeCanvas(app=course)
+        servers.append(fake)
+        code = cli.main(["--base-url", fake.base_url, *argv])
+        return code, capsys.readouterr().out
+
+    yield run
+    for s in servers:
+        s.close()
+
+
+def write(tmp_path, text):
+    p = tmp_path / "grades.csv"
+    p.write_text(text)
+    return str(p)
+
+
+# pyaota-style: a Student ID column (zero-padding may differ) and a score column
+PYAOTA = """Student ID,Name,score,status
+10000,S0,91,ok
+0010001,S1,75,ok
+10002,S2,EX,ok
+99999,Stranger,50,ok
+"""
+
+
+def test_dry_run_matches_by_sis_id_and_writes_nothing(run, course, tmp_path):
+    code, out = run(course, "grades", "upload", "42", write(tmp_path, PYAOTA),
+                    "--score-column", "score", "--assignment", "7")
+    assert code == 0
+    assert 'Matching CSV column "Student ID" to Canvas sis_user_id: 3 of 4 rows matched' in out
+    assert "new     S0" in out and "excuse  S2" in out
+    assert "change  S1" in out and "needs --overwrite" in out
+    assert "unmatched: CSV row 5" in out
+    assert course.writes == []
+
+
+def test_apply_refuses_while_rows_are_unmatched(run, course, tmp_path):
+    code, _ = run(course, "grades", "upload", "42", write(tmp_path, PYAOTA),
+                  "--score-column", "score", "--assignment", "7", "--apply")
+    assert code == 1 and course.writes == []
+
+
+def test_apply_without_overwrite_keeps_existing_grades(run, course, tmp_path):
+    csv = write(tmp_path, PYAOTA.replace("99999,Stranger,50,ok\n", ""))
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score",
+                    "--assignment", "7", "--apply")
+    assert code == 0 and "Verified" in out
+    assert course.subs[(7, 500)]["score"] == 91.0
+    assert course.subs[(7, 501)]["score"] == 60.0          # untouched
+    assert course.subs[(7, 502)]["excused"] is True
+
+
+def test_overwrite_changes_existing_grades(run, course, tmp_path):
+    csv = write(tmp_path, PYAOTA.replace("99999,Stranger,50,ok\n", ""))
+    run(course, "grades", "upload", "42", csv, "--score-column", "score",
+        "--assignment", "7", "--apply", "--overwrite")
+    assert course.subs[(7, 501)]["score"] == 75.0
+
+
+def test_canvas_style_header_names_the_assignment_and_email_matches(run, course, tmp_path):
+    csv = write(tmp_path, "Email,Exam 1 (7)\n    Points Possible,100\nS0@X.edu,88\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "Exam 1 (7)", "--apply")
+    assert code == 0 and "to Canvas email: 1 of 1" in out
+    assert course.subs[(7, 500)]["score"] == 88.0
+
+
+def test_unchanged_grades_are_not_resent(run, course, tmp_path):
+    csv = write(tmp_path, "Student ID,score\n10001,60\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score",
+                    "--assignment", "7", "--apply")
+    assert "1 same" in out and "Nothing to write" in out
+    assert course.writes == []
+
+
+def test_invalid_and_conflicting_rows_are_reported(run, course, tmp_path):
+    csv = write(tmp_path, "Student ID,score\n10000,A+\n10002,5\n10002,6\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7")
+    assert "'A+' is not a number" in out
+    assert "S2 has several rows with different scores" in out
+
+
+def test_a_grade_canvas_drops_is_reported_as_a_mismatch(run, course, tmp_path):
+    course.ignore_grades_for = {500}
+    csv = write(tmp_path, "Student ID,score\n10000,91\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score",
+                    "--assignment", "7", "--apply")
+    assert code == 1 and "MISMATCH S0: sent 91, Canvas has -" in out
+
+
+def test_out_of_range_score_warns(run, course, tmp_path):
+    csv = write(tmp_path, "Student ID,score\n10000,120\n")
+    _, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7")
+    assert "120 is outside 0..100" in out
+
+
+def test_comment_column(run, course, tmp_path):
+    csv = write(tmp_path, "Student ID,score,note\n10001,60,see me\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score",
+                    "--assignment", "7", "--comment-column", "note", "--apply")
+    assert code == 0
+    assert course.subs[(7, 501)]["submission_comments"] == [{"comment": "see me"}]
+    assert course.subs[(7, 501)]["score"] == 60.0
+
+
+@pytest.mark.parametrize("cell, expected", [
+    ("", ("skip", None)), (" ex ", ("excuse", None)), ("8.5", ("grade", 8.5)), ("85%", ("invalid", "85%")),
+])
+def test_parse_score(cell, expected):
+    assert grades.parse_score(cell) == expected
