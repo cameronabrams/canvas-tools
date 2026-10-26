@@ -10,6 +10,7 @@ manages your API token and exports gradebooks; tools that write to Canvas
 - `canvas-tools auth` gets, checks and forgets your Canvas API token
 - `canvas-tools courses` lists your courses and their IDs
 - `canvas-tools export gradebook` snapshots a course gradebook to CSV + JSON (read-only)
+- `canvas-tools sandbox` fills a sandbox course with test data for trying the tools, and removes it
 
 No third-party dependencies; Python 3.10+.
 
@@ -59,9 +60,22 @@ columns), and `snapshot.json` with the raw assignments, enrollments,
 submissions, comments and rubric assessments. Both contain student records:
 keep them out of git (`.gitignore` excludes `gradebook-*/`) and shared folders.
 
-To try it in a sandbox course with no students, use Canvas's **Student View**
-to submit work as the Test Student, then export with `--include-test-student`.
 Unpublished courses export the same as published ones.
+
+## Test data for a sandbox course
+
+```bash
+canvas-tools sandbox seed 123456              # show what it would create
+canvas-tools sandbox seed 123456 --apply      # create it
+canvas-tools export gradebook 123456 --include-test-student
+canvas-tools sandbox clean 123456 --apply     # remove it again
+```
+
+`seed` creates an assignment group, three homework assignments and an exam
+(published, named `[sandbox] ...`) and a `[sandbox] Notes` gradebook column,
+then submits, grades, comments on and excuses work for Student View's Test
+Student. `clean` deletes only what `seed` made. Both show their plan without
+`--apply`, and both refuse to run on a course with real students.
 
 Anything that writes to a course changes a live Canvas instance; future write
 tools will default to a dry run, and are best tried against a test instance first.

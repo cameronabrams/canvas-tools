@@ -9,6 +9,7 @@ import webbrowser
 from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
+from .sandbox import SandboxError, clean, seed
 
 TOKEN_STEPS = """\
 To create a token:
@@ -143,6 +144,12 @@ def cmd_export_gradebook(args):
     return 0
 
 
+def cmd_sandbox(args):
+    canvas = _canvas(args)
+    {"seed": seed, "clean": clean}[args.sandbox_command](canvas, args.course, apply=args.apply)
+    return 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="canvas-tools", description=__doc__)
     p.add_argument("--base-url", help="Canvas URL (default: $CANVAS_BASE_URL, then the one saved at login)")
@@ -170,6 +177,15 @@ def build_parser():
     gb.add_argument("--include-test-student", action="store_true",
                     help="include Student View's Test Student (useful in a sandbox course)")
     gb.set_defaults(func=cmd_export_gradebook)
+
+    sandbox = sub.add_parser("sandbox", help="put test data into a sandbox course, or take it out (writes)")
+    sandbox_sub = sandbox.add_subparsers(dest="sandbox_command", required=True)
+    for name, text in [("seed", "create [sandbox] assignments and grade them for the Test Student"),
+                       ("clean", "delete everything sandbox seed created")]:
+        s = sandbox_sub.add_parser(name, help=text)
+        s.add_argument("course", help="course ID of a sandbox course (no real students)")
+        s.add_argument("--apply", action="store_true", help="make the changes (default: show them only)")
+        s.set_defaults(func=cmd_sandbox)
     return p
 
 
@@ -177,7 +193,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (credentials.CredentialError, AuthError, CanvasError) as e:
+    except (credentials.CredentialError, AuthError, CanvasError, SandboxError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

@@ -9,10 +9,15 @@ GOOD_TOKEN = "1234~goodtokenvalue"
 
 
 class FakeCanvas:
-    """Serve `routes` ({path: list-or-dict}); lists are paginated by per_page."""
+    """Serve `routes` ({path: list-or-dict}); lists are paginated by per_page.
 
-    def __init__(self, routes, throttle_first=0):
-        self.routes = routes
+    Or pass `app`, a callable (method, path, query, form) -> body, raising
+    KeyError for an unknown route, for a fake that keeps state across requests.
+    """
+
+    def __init__(self, routes=None, throttle_first=0, app=None):
+        self.routes = routes or {}
+        self.app = app
         self.throttle_remaining = throttle_first
         self.requests = []
         fake = self
@@ -23,6 +28,8 @@ class FakeCanvas:
 
             def do_GET(self):
                 fake.handle(self)
+
+            do_POST = do_PUT = do_DELETE = do_GET
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.base_url = f"http://127.0.0.1:{self.server.server_port}"
@@ -45,7 +52,10 @@ class FakeCanvas:
     def handle(self, h):
         parsed = urllib.parse.urlparse(h.path)
         query = urllib.parse.parse_qs(parsed.query)
+        length = int(h.headers.get("Content-Length") or 0)
+        form = urllib.parse.parse_qs(h.rfile.read(length).decode()) if length else {}
         self.requests.append((parsed.path, query, h.headers.get("Authorization")))
+        self.methods = getattr(self, "methods", []) + [h.command]
         if h.headers.get("Authorization") != f"Bearer {GOOD_TOKEN}":
             return self._send(h, 401, {"errors": [{"message": "Invalid access token."}]},
                               [("WWW-Authenticate", 'Bearer realm="canvas-lms"')])
@@ -53,11 +63,15 @@ class FakeCanvas:
             self.throttle_remaining -= 1
             return self._send(h, 429, {"message": "Rate Limit Exceeded"})
         path = parsed.path.removeprefix("/api/v1/")
-        if path not in self.routes:
+        try:
+            if self.app is not None:
+                data = self.app(h.command, path, query, form)
+            else:
+                data = self.routes[path]
+                if callable(data):
+                    data = data(query)
+        except KeyError:
             return self._send(h, 404, {"errors": [{"message": "The specified resource does not exist."}]})
-        data = self.routes[path]
-        if callable(data):
-            data = data(query)
         if not isinstance(data, list):
             return self._send(h, 200, data)
         per_page = int(query.get("per_page", ["10"])[0])

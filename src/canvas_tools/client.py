@@ -154,6 +154,15 @@ class Canvas:
     def get(self, path, params=None):
         return self.request("GET", path, params)[0]
 
+    def post(self, path, data=None):
+        return self.request("POST", path, data=data)[0]
+
+    def put(self, path, data=None):
+        return self.request("PUT", path, data=data)[0]
+
+    def delete(self, path, params=None):
+        return self.request("DELETE", path, params)[0]
+
     def get_all(self, path, params=None, per_page=100):
         """GET every page of a list endpoint, following rel="next" exactly as given."""
         params = dict(params or {})
