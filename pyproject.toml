@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Cameron F. Abrams" }]
 
-dependencies = []
+dependencies = ["tzdata; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 keyring = ["keyring"]

@@ -11,6 +11,7 @@ manages your API token and exports gradebooks; tools that write to Canvas
 - `canvas-tools courses` lists your courses and their IDs
 - `canvas-tools export gradebook` snapshots a course gradebook to CSV + JSON (read-only)
 - `canvas-tools grades upload` posts one assignment's scores from a CSV column, after showing exactly what will change
+- `canvas-tools calendar timetable` puts class meeting times on each course's Canvas calendar
 - `canvas-tools sandbox` fills a sandbox course with test data for trying the tools, and removes it
 
 No third-party dependencies; Python 3.10+.
@@ -86,6 +87,25 @@ canvas-tools grades upload 123456 grades.csv --score-column score --assignment "
   while any row is unmatched, invalid or conflicting. After sending, it waits
   for Canvas's background job and reads every grade back; a mismatch is
   reported and the command exits non-zero.
+
+## Class meeting times on the Canvas calendar
+
+```bash
+canvas-tools calendar timetable schedule.txt --first 2027-01-04 --last 2027-03-13 --skip 2027-02-15
+canvas-tools calendar timetable schedule.txt --first 2027-01-04 --last 2027-03-13 --skip 2027-02-15 --apply
+```
+
+`schedule.txt` is the section listing copied from the registrar (subject,
+number, type, mode, section, CRN, title; then days and times; then
+instructors). Each section is matched to the course whose code starts
+`SUBJ-NUM-SECTION`, e.g. `ENGR-131-060`. A CSV with
+`course_id,title,days,start,end,location` works too; days use `M T W R F S U`.
+Times are America/New_York, including across the daylight-saving change.
+`--location` fills in a room for meetings that have none.
+
+The events go to Canvas as the course's *timetable*: running it again with
+corrected dates or rooms replaces the previous timetable events instead of
+adding a second set.
 
 ## Test data for a sandbox course
 

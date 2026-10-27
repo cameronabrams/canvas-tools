@@ -11,7 +11,7 @@ from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 from .sandbox import SandboxError, clean, seed
-from . import grades
+from . import grades, timetable
 
 TOKEN_STEPS = """\
 To create a token:
@@ -192,6 +192,29 @@ def cmd_grades_upload(args):
     return 1 if grades.apply_plan(canvas, args.course, plan, overwrite=args.overwrite) else 0
 
 
+def cmd_calendar_timetable(args):
+    canvas = _canvas(args)
+    with open(args.schedule, encoding="utf-8") as f:
+        meetings = timetable.parse_schedule(f.read())
+    for m in meetings:
+        if args.location:
+            m.location = m.location or args.location
+    courses = canvas.get_all("courses", {"enrollment_type": "teacher",
+                                         "state[]": ["available", "unpublished", "completed"]})
+    timetable.match_courses(meetings, courses)
+    first, last = timetable.parse_date(args.first), timetable.parse_date(args.last)
+    skip = {timetable.parse_date(d) for d in args.skip}
+    plan = timetable.plan_timetables(meetings, first, last, skip)
+    print(f"Class meetings {first} .. {last}, America/New_York:")
+    timetable.show_plan(plan, courses, skip)
+    if not args.apply:
+        print("Dry run: nothing was changed. Re-run with --apply to set these timetables.\n"
+              "Each course's previous timetable events are replaced, not added to.")
+        return 0
+    timetable.apply_plan(canvas, plan)
+    return 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="canvas-tools", description=__doc__)
     p.add_argument("--base-url", help="Canvas URL (default: $CANVAS_BASE_URL, then the one saved at login)")
@@ -237,6 +260,18 @@ def build_parser():
     up.add_argument("--apply", action="store_true", help="send the grades (default: show the plan only)")
     up.set_defaults(func=cmd_grades_upload)
 
+    cal = sub.add_parser("calendar", help="class meeting times as calendar events (writes)")
+    cal_sub = cal.add_subparsers(dest="calendar_command", required=True)
+    tt = cal_sub.add_parser("timetable", help="set each course's class meetings from a schedule")
+    tt.add_argument("schedule", help="registrar section listing (pasted text) or CSV "
+                                     "with course_id,title,days,start,end[,location]")
+    tt.add_argument("--first", required=True, help="first day classes can meet, e.g. 2027-01-04")
+    tt.add_argument("--last", required=True, help="last day classes can meet, e.g. 2027-03-13")
+    tt.add_argument("--skip", nargs="*", default=[], metavar="DATE", help="dates with no class (holidays)")
+    tt.add_argument("--location", help="location for meetings that have none in the schedule")
+    tt.add_argument("--apply", action="store_true", help="write the events (default: show them only)")
+    tt.set_defaults(func=cmd_calendar_timetable)
+
     sandbox = sub.add_parser("sandbox", help="put test data into a sandbox course, or take it out (writes)")
     sandbox_sub = sandbox.add_subparsers(dest="sandbox_command", required=True)
     for name, text in [("seed", "create [sandbox] assignments and grade them for the Test Student"),
@@ -252,7 +287,8 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (credentials.CredentialError, AuthError, CanvasError, SandboxError, grades.GradeUploadError) as e:
+    except (credentials.CredentialError, AuthError, CanvasError, SandboxError, grades.GradeUploadError,
+            timetable.ScheduleError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
