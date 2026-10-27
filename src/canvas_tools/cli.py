@@ -217,8 +217,8 @@ def cmd_calendar_timetable(args):
 
 def cmd_content(args):
     canvas = _canvas(args)
-    manifest = content.load_manifest(args.manifest)
     step = args.content_command
+    manifest = content.load_manifest(args.manifest, need_files=step != "clean")
     left = content.run(canvas, manifest, step, apply=args.apply, courses=args.course,
                        modules=getattr(args, "module", None))
     if not args.apply:
@@ -288,7 +288,8 @@ def build_parser():
     ct = sub.add_parser("content", help="pages, files, modules and assignments from a manifest (writes)")
     ct_sub = ct.add_subparsers(dest="content_command", required=True)
     for name, text in [("push", "create or update the manifest's content, all unpublished"),
-                       ("publish", "make the manifest's content visible and set the front page")]:
+                       ("publish", "make the manifest's content visible and set the front page"),
+                       ("clean", "delete what the manifest names (keeps graded work and others' items)")]:
         c = ct_sub.add_parser(name, help=text)
         c.add_argument("manifest", help="JSON manifest (see README)")
         c.add_argument("--course", type=int, action="append", metavar="ID",

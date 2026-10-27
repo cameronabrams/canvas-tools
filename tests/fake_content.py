@@ -49,6 +49,8 @@ class FakeContentCourse:
             return [self._file(x) for x in self.files.values() if x["folder_id"] == int(mm[1])]
         if mm := re.fullmatch(r"files/(\d+)", path):
             x = self.files[int(mm[1])]
+            if method == "DELETE":
+                return self.files.pop(x["id"])
             if method == "PUT":
                 for k in ("locked", "hidden"):
                     if k in f:
@@ -75,11 +77,17 @@ class FakeContentCourse:
             return [{k: v for k, v in p.items() if k != "body"} for p in self.pages.values()]
         if mm := m(r"pages/([\w-]+)"):
             p = self.pages[mm[1]]
+            if method == "DELETE":
+                if p["front_page"]:
+                    raise Error(400, "The front page cannot be deleted")
+                return self.pages.pop(mm[1])
             if method == "PUT":
                 if "wiki_page[body]" in f:
                     p["body"] = sanitise(f["wiki_page[body]"])
                 if "wiki_page[published]" in f:
                     p["published"] = _bool(f["wiki_page[published]"])
+                if f.get("wiki_page[front_page]") == "false":
+                    p["front_page"] = False
                 if _bool(f.get("wiki_page[front_page]")):
                     if not p["published"]:
                         raise Error(400, "The front page cannot be unpublished")
@@ -95,6 +103,10 @@ class FakeContentCourse:
             return list(self.groups.values())
         if mm := m(r"assignment_groups/(\d+)"):
             g = self.groups[int(mm[1])]
+            if method == "DELETE":
+                for a in [a for a in self.assignments.values() if a.get("assignment_group_id") == g["id"]]:
+                    del self.assignments[a["id"]]      # Canvas deletes a group's assignments with it
+                return self.groups.pop(g["id"])
             g["group_weight"] = float(f["group_weight"])
             return g
         if rest == "assignments":
@@ -106,6 +118,8 @@ class FakeContentCourse:
             return list(self.assignments.values())
         if mm := m(r"assignments/(\d+)"):
             a = self.assignments[int(mm[1])]
+            if method == "DELETE":
+                return self.assignments.pop(a["id"])
             if method == "PUT":
                 self._set_assignment(a, f)
             return a
@@ -117,6 +131,8 @@ class FakeContentCourse:
             return [self._module(x) for x in self.modules.values()]
         if mm := m(r"modules/(\d+)"):
             mod = self.modules[int(mm[1])]
+            if method == "DELETE":
+                return self._module(self.modules.pop(mod["id"]))
             if "module[published]" in f:
                 mod["published"] = _bool(f["module[published]"])
             return self._module(mod)

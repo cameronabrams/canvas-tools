@@ -115,6 +115,7 @@ canvas-tools content push manifest.json                 # what would be created 
 canvas-tools content push manifest.json --apply         # do it: everything stays unpublished
 canvas-tools content publish manifest.json --apply      # make it visible, set the front page
 canvas-tools content publish manifest.json --module "Week 1: ..." --apply
+canvas-tools content clean manifest.json --apply        # delete what the manifest names
 ```
 
 The manifest is JSON. File paths are relative to it; `{{name}}` is filled in
@@ -163,6 +164,13 @@ error before anything is sent).
   means it is not listed in Files but shows in the page once the page is
   published.
 - **Due dates**: `YYYY-MM-DD HH:MM` in America/New_York, or `YYYY-MM-DD` for 23:59.
+- **Clean** deletes the manifest's pages, files (and page images), module
+  items, assignments and assignment groups. It keeps a module or group that
+  still holds things not in the manifest, and any assignment with submissions
+  or grades. If the front page is going, the home view is set back to Modules.
+  The syllabus and folders are left as they are. It goes by names only, so it
+  still works after the local files are gone. It does need the manifest as it
+  was when pushed: an item you have since removed from the manifest is kept.
 - After `--apply` each course is read back; anything that still differs is
   listed and the exit code is 1.
 

@@ -75,8 +75,11 @@ def _item_kind(item, where):
     return kinds[0]
 
 
-def load_manifest(path):
-    """Read and check a manifest; every referenced file must exist before anything is sent."""
+def load_manifest(path, need_files=True):
+    """Read and check a manifest; every referenced file must exist before anything is sent.
+
+    need_files=False (for clean, which goes by names) skips that check.
+    """
     try:
         with open(path, encoding="utf-8") as f:
             m = json.load(f)
@@ -96,7 +99,7 @@ def load_manifest(path):
     m["courses"] = courses
 
     def need(rel, where):
-        if not os.path.isfile(os.path.join(base, rel)):
+        if need_files and not os.path.isfile(os.path.join(base, rel)):
             raise ContentError(f"{where}: no such file {rel} (paths are relative to the manifest)")
 
     titles = {}
@@ -134,6 +137,8 @@ def load_manifest(path):
                 raise ContentError(f"{where}: a url item needs a title")
     images = {}
     for rel in set(titles.values()):
+        if not os.path.isfile(os.path.join(base, rel)):
+            continue
         with open(os.path.join(base, rel), encoding="utf-8") as f:
             for mm in _IMG.finditer(f.read()):
                 img = _local_image(rel, mm[3])
@@ -237,7 +242,7 @@ class Walk:
     def act(self, verb, kind, title, state="", do=None):
         note = f"  [{state}]" if state else ""
         self.say(f"  {verb:<9}{kind:<14}{title}{note}")
-        if verb in ("same", "extra"):
+        if verb in ("same", "extra", "keep"):
             return None
         self.pending.append((verb, kind, title))
         if self.apply and do:
@@ -555,6 +560,87 @@ class Walk:
                 self.act("set", "home view", f"front page (was {view})", do=lambda: self.c.put(
                     self.course, {"course[default_view]": "wiki"}))
 
+    def clean(self):
+        """Delete what the manifest names. Modules and assignment groups that
+        still hold other things are kept, and so are assignments with
+        submissions or grades. The syllabus and folders are left alone."""
+        course = self.course
+        modules = {m["name"]: m for m in self.c.get_all(f"{course}/modules")}
+        for mod in self.spec["modules"] or []:
+            m = modules.get(mod["name"])
+            if m is None:
+                continue
+            base = f"{course}/modules/{m['id']}/items"
+            wanted = {(i["_type"], i["title"]) for i in mod.get("items") or []}
+            items = self.c.get_all(base)
+            others = [it for it in items if (it["type"], it["title"]) not in wanted]
+            if not others:
+                self.act("delete", "module", mod["name"], _pub(m.get("published")),
+                         lambda m=m: self.c.delete(f"{course}/modules/{m['id']}"))
+                continue
+            self.act("keep", "module", f'{mod["name"]} (holds {len(others)} item(s) not in the manifest)')
+            for it in items:
+                if it not in others:
+                    self.act("delete", f"  {it['type']}", it["title"], do=lambda it=it: self.c.delete(f"{base}/{it['id']}"))
+
+        assignments = self.c.get_all(f"{course}/assignments")
+        by_name = {a["name"]: a for a in assignments}
+        deleted = set()
+        for mod in self.spec["modules"] or []:
+            for item in mod.get("items") or []:
+                a = by_name.get(item.get("assignment")) if item["_type"] == "Assignment" else None
+                if a is None or a["id"] in deleted:
+                    continue
+                if a.get("has_submitted_submissions") or a.get("graded_submissions_exist"):
+                    self.act("keep", "assignment", f'{a["name"]} (has submissions or grades)')
+                    continue
+                deleted.add(a["id"])
+                self.act("delete", "assignment", a["name"], _pub(a.get("published")),
+                         lambda a=a: self.c.delete(f"{course}/assignments/{a['id']}"))
+        groups = {g["name"]: g for g in self.c.get_all(f"{course}/assignment_groups")}
+        for spec_group in self.spec["assignment_groups"] or []:
+            g = groups.get(spec_group["name"])
+            if g is None:
+                continue
+            left = [a for a in assignments if a.get("assignment_group_id") == g["id"] and a["id"] not in deleted]
+            if left:
+                self.act("keep", "group", f'{g["name"]} (holds {len(left)} other assignment(s))')
+            else:
+                self.act("delete", "group", g["name"], do=lambda g=g: self.c.delete(f"{course}/assignment_groups/{g['id']}"))
+
+        pages = self.existing_pages()
+        for title, rel in self.page_specs().items():
+            p = pages.get(title)
+            if p is None:
+                continue
+            if p.get("front_page"):
+                if self.c.get(course).get("default_view") == "wiki":
+                    self.act("set", "home view", "modules (the front page is going)", do=lambda: self.c.put(
+                        course, {"course[default_view]": "modules"}))
+                self.act("unset", "front page", title, do=lambda p=p: self.c.put(
+                    f"{course}/pages/{p['url']}", {"wiki_page[front_page]": False}))
+            self.act("delete", "page", title, _pub(p.get("published")),
+                     lambda p=p: self.c.delete(f"{course}/pages/{p['url']}"))
+
+        files = [(i["folder"], i["_name"]) for mod in self.spec["modules"] or []
+                 for i in mod.get("items") or [] if i["_type"] == "File"]
+        folder = (self.spec.get("page_files_folder") or PAGE_FILES).strip("/")
+        for rel in set(self.page_specs().values()):
+            if not os.path.isfile(os.path.join(self.spec["_dir"], rel)):
+                self.say(f"  note: {rel} is gone, so images it used are not looked for")
+                continue
+            for m in _IMG.finditer(_html(self.spec, rel)):
+                img = _local_image(rel, m[3])
+                if img:
+                    files.append((folder, os.path.basename(img)))
+        for folder, name in dict.fromkeys(files):
+            f = self.folder_files(folder).get(name)
+            if f:
+                self.act("delete", "file", f"{folder}/{name}" if folder else name, _file_state(f),
+                         lambda f=f: self.c.delete(f"files/{f['id']}"))
+        if self.spec["syllabus"]:
+            self.act("keep", "syllabus", "(left as it is)")
+
     def _publish(self, kind, title, published, do):
         if published:
             self.act("same", kind, title, "published")
@@ -604,7 +690,7 @@ def _assignment_same(key, cur, value):
 # ── running it ────────────────────────────────────────────────────────────────
 
 def run(canvas, manifest, step, apply=False, courses=None, modules=None, say=print):
-    """push or publish for each course; returns the steps still pending after apply."""
+    """push, publish or clean each course; returns the steps still pending after apply."""
     chosen = manifest["courses"]
     if courses:
         known = {c["id"] for c in chosen}
@@ -616,7 +702,12 @@ def run(canvas, manifest, step, apply=False, courses=None, modules=None, say=pri
 
     def walk(spec, apply, out):
         w = Walk(canvas, spec, apply, out)
-        w.push() if step == "push" else w.publish(modules)
+        if step == "push":
+            w.push()
+        elif step == "publish":
+            w.publish(modules)
+        else:
+            w.clean()
         return w
 
     leftover = []
@@ -633,7 +724,8 @@ def run(canvas, manifest, step, apply=False, courses=None, modules=None, say=pri
                     say(f"    {verb} {kind.strip()} {title}")
                 leftover += [(spec["id"], *p) for p in check.pending]
             else:
-                say(f"  read back: Canvas matches the manifest ({len(lines)} items checked)")
+                say(f"  read back: Canvas matches the manifest ({len(lines)} items checked)"
+                    if step != "clean" else "  read back: all of it is gone")
         elif not w.pending:
             say("  nothing to do")
     return leftover

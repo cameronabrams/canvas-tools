@@ -222,3 +222,50 @@ def test_missing_page_image_is_a_manifest_error(site):
     (site.parent / "pages/img/shot.png").unlink()
     with pytest.raises(content.ContentError, match="no such file pages/img/shot.png"):
         content.load_manifest(site)
+
+
+def test_clean_deletes_what_the_manifest_made_and_keeps_the_rest(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    run(course, "content", "publish", str(site), "--apply")              # front page set: must be unset first
+    week0 = list(course.modules.values())[0]
+    week0["items"].append({"id": 999, "type": "SubHeader", "title": "Mine", "published": True})
+    mine = {"id": 998, "name": "Mine", "published": True, "assignment_group_id":
+            next(g["id"] for g in course.groups.values() if g["name"] == "Quizzes")}
+    course.assignments[998] = mine
+    course.writes.clear()
+    code, out = run(course, "content", "clean", str(site))
+    assert code == 0 and course.writes == []
+    assert "delete   page          Start here" in out.out
+    code, out = run(course, "content", "clean", str(site), "--apply")
+    assert code == 0, out
+    assert "all of it is gone" in out.out
+    assert course.pages == {} and course.files == {}
+    assert [m["name"] for m in course.modules.values()] == ["Week 0"]   # kept: holds my item
+    assert [i["title"] for i in week0["items"]] == ["Mine"]
+    assert list(course.assignments) == [998]                            # kept, and so is its group
+    assert [g["name"] for g in course.groups.values()] == ["Quizzes"]
+    assert course.course["default_view"] == "modules"
+
+
+def test_clean_keeps_assignments_with_submissions(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    (a,) = course.assignments.values()
+    a["has_submitted_submissions"] = True
+    code, out = run(course, "content", "clean", str(site), "--apply")
+    assert code == 0, out
+    assert "keep     assignment    Lecture Quiz 1 (has submissions or grades)" in out.out
+    assert list(course.assignments.values()) == [a]
+    assert "keep     group         Quizzes (holds 1 other assignment(s))" in out.out
+
+
+def test_clean_works_after_local_files_are_gone(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    (site.parent / "lec01.pdf").unlink()
+    with pytest.raises(content.ContentError):
+        content.load_manifest(site)                                     # push still insists
+    code, out = run(course, "content", "clean", str(site), "--apply")
+    assert code == 0, out
+    assert course.files == {} and course.pages == {}
