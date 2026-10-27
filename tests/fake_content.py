@@ -9,6 +9,12 @@ from email.policy import default as email_policy
 from fake_canvas import Error, Raw
 
 
+def sanitise(html):
+    """What Canvas does to HTML on save, as far as the tests care."""
+    html = re.sub(r"<!--.*?-->", "", html, flags=re.S)
+    return re.sub(r"font-weight:\s*bold;?\s*", "", html)
+
+
 def _bool(v):
     return v in ("true", "1", True)
 
@@ -57,12 +63,12 @@ class FakeContentCourse:
             if method == "PUT":
                 for k in ("syllabus_body", "default_view"):
                     if f"course[{k}]" in f:
-                        self.course[k] = f[f"course[{k}]"]
+                        self.course[k] = sanitise(f[f"course[{k}]"])
             return self.course
         if rest == "pages":
             if method == "POST":
                 url = re.sub(r"[^a-z0-9]+", "-", f["wiki_page[title]"].lower()).strip("-")
-                self.pages[url] = {"url": url, "title": f["wiki_page[title]"], "body": f["wiki_page[body]"],
+                self.pages[url] = {"url": url, "title": f["wiki_page[title]"], "body": sanitise(f["wiki_page[body]"]),
                                    "published": _bool(f.get("wiki_page[published]", "true")),
                                    "front_page": False}
                 return self.pages[url]
@@ -71,7 +77,7 @@ class FakeContentCourse:
             p = self.pages[mm[1]]
             if method == "PUT":
                 if "wiki_page[body]" in f:
-                    p["body"] = f["wiki_page[body]"]
+                    p["body"] = sanitise(f["wiki_page[body]"])
                 if "wiki_page[published]" in f:
                     p["published"] = _bool(f["wiki_page[published]"])
                 if _bool(f.get("wiki_page[front_page]")):

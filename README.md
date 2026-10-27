@@ -150,7 +150,14 @@ error before anything is sent).
   module items are created unpublished and files are uploaded locked.
   Updating something keeps whatever state it already has. `publish` publishes
   only what the manifest names; the front page and the course home view are
-  set there, because Canvas requires the front page to be published.
+  set there, because Canvas requires the front page to be published. Note that
+  Canvas publishes everything in a module when the module is published,
+  including items you added to it yourself.
+- **HTML**: Canvas rewrites HTML as it saves it. It drops comments and some
+  inline styles (`font-weight` among them: use `<b>` or `<strong>`). Each page,
+  syllabus and description therefore carries an empty
+  `<div data-canvas-tools="...">` that holds a hash of its source, and re-runs
+  compare that hash.
 - **Images in pages**: a local `<img src="...">` is uploaded to the
   `page files` folder (or `page_files_folder`) as hidden, not locked. That
   means it is not listed in Files but shows in the page once the page is

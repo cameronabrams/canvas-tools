@@ -189,6 +189,28 @@ def _norm_html(html):
     return re.sub(r"\s+", " ", html or "").strip()
 
 
+_STAMP = re.compile(r'<div data-canvas-tools="([0-9a-f]{16})"></div>')
+
+
+def _stamp(html):
+    """The HTML plus an empty marker holding a hash of it.
+
+    Canvas rewrites HTML as it saves it (comments dropped, some styles and
+    spaces changed), so what it hands back never equals what was sent. It
+    keeps data- attributes, so the marker says which source a body came from.
+    """
+    digest = hashlib.sha256(_norm_html(html).encode()).hexdigest()[:16]
+    return f'{html}\n<div data-canvas-tools="{digest}"></div>'
+
+
+def _html_same(current, sent):
+    """Whether Canvas's copy came from the stamped HTML `sent`."""
+    have, want = _STAMP.search(current or ""), _STAMP.search(sent)
+    if have:
+        return have[1] == want[1]
+    return _norm_html(current) == _norm_html(_STAMP.sub("", sent))
+
+
 def _html(spec, rel):
     with open(os.path.join(spec["_dir"], rel), encoding="utf-8") as f:
         return substitute(f.read(), spec["vars"], rel)
@@ -244,7 +266,7 @@ class Walk:
         existing = self.existing_pages()
         self.pages = {}
         for title, rel in self.page_specs().items():
-            body = self.page_body(rel)
+            body = _stamp(self.page_body(rel))
             page = existing.get(title)
             if page is None:
                 self.pages[title] = self.act("create", "page", title, "unpublished", lambda: self.c.post(
@@ -253,7 +275,7 @@ class Walk:
                 continue
             state = _pub(page.get("published"))
             current = self.c.get(f"{self.course}/pages/{page['url']}").get("body")
-            if _norm_html(current) == _norm_html(body):
+            if _html_same(current, body):
                 self.act("same", "page", title, state)
                 self.pages[title] = page
             else:
@@ -263,9 +285,9 @@ class Walk:
     def push_syllabus(self):
         if not self.spec["syllabus"]:
             return
-        body = _html(self.spec, self.spec["syllabus"])
+        body = _stamp(_html(self.spec, self.spec["syllabus"]))
         current = self.c.get(self.course, {"include[]": ["syllabus_body"]}).get("syllabus_body")
-        if _norm_html(current) == _norm_html(body):
+        if _html_same(current, body):
             self.act("same", "syllabus", self.spec["syllabus"])
         else:
             self.act("update", "syllabus", self.spec["syllabus"],
@@ -375,7 +397,7 @@ class Walk:
                     raise ContentError(f'assignment "{name}": no assignment group "{item["group"]}"')
             want["assignment[assignment_group_id]"] = group["id"]
         if item.get("description_file"):
-            want["assignment[description]"] = _html(self.spec, item["description_file"])
+            want["assignment[description]"] = _stamp(_html(self.spec, item["description_file"]))
 
         cur = existing.get(name)
         if cur is None:
@@ -575,7 +597,7 @@ def _assignment_same(key, cur, value):
     if field == "due_at":
         return _canvas_time(have) == datetime.fromisoformat(value)
     if field == "description":
-        return _norm_html(have) == _norm_html(value)
+        return _html_same(have, value)
     return have == value
 
 

@@ -12,7 +12,8 @@ from fake_content import FakeContentCourse
 def site(tmp_path):
     (tmp_path / "pages").mkdir()
     (tmp_path / "pages/start.html").write_text("<h1>Start here</h1><p>Lecture: {{lecture}}</p>")
-    (tmp_path / "pages/lec01.html").write_text("<h2>Lecture 1</h2>\n<p>Objects.</p>")
+    (tmp_path / "pages/lec01.html").write_text(
+        '<h2>Lecture 1</h2>\n<!-- note --><p><span style="font-weight: bold">Objects.</span></p>')
     (tmp_path / "pages/img").mkdir()
     (tmp_path / "pages/img/shot.png").write_bytes(b"\x89PNG fake")
     (tmp_path / "pages/setup.html").write_text(
@@ -84,8 +85,9 @@ def test_push_creates_everything_unpublished_then_rerun_is_a_no_op(run, site):
     assert not mod["published"]
     assert [i["title"] for i in mod["items"]] == [
         "Lecture", "Lecture 1 notes", "Lecture 1 slides (PDF)", "hello.py", "Python docs", "Lecture Quiz 1"]
-    assert course.pages["start-here"]["body"].endswith("Lecture: A</p>")
-    assert course.course["syllabus_body"] == "<p>Syllabus</p>"
+    assert course.pages["start-here"]["body"].startswith("<h1>Start here</h1><p>Lecture: A</p>")
+    assert course.course["syllabus_body"].startswith("<p>Syllabus</p>")
+    assert "Objects." in course.pages["lecture-1-notes"]["body"]          # Canvas rewrote it; still "same" below
     assert course.course["default_view"] == "modules"                   # push never sets the home page
 
     course.writes.clear()
@@ -122,7 +124,8 @@ def test_changed_page_and_file_update_in_place(run, site):
 def test_whitespace_only_html_change_is_same(run, site):
     course = FakeContentCourse()
     run(course, "content", "push", str(site), "--apply")
-    (site.parent / "pages/lec01.html").write_text("<h2>Lecture 1</h2>   <p>Objects.</p>\n\n")
+    (site.parent / "pages/lec01.html").write_text(
+        '<h2>Lecture 1</h2>   <!-- note --><p><span style="font-weight: bold">Objects.</span></p>\n\n')
     course.writes.clear()
     run(course, "content", "push", str(site), "--apply")
     assert course.writes == []
@@ -208,6 +211,7 @@ def test_page_images_are_uploaded_and_linked(run, site):
     assert img["hidden"] and not img["locked"]                          # shown in the page, not listed in Files
     body = course.pages["python-setup-guide"]["body"]
     assert f'<img src="/courses/42/files/{img["id"]}/preview" alt="Store">' in body
+    assert 'data-canvas-tools="' in body
     assert 'src="https://example.com/x.png"' in body                     # remote images untouched
     course.writes.clear()
     run(course, "content", "push", str(site), "--apply")
