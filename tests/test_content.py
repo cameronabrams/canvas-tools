@@ -1,0 +1,220 @@
+import json
+
+import pytest
+
+from canvas_tools import cli, content
+
+from fake_canvas import GOOD_TOKEN, FakeCanvas
+from fake_content import FakeContentCourse
+
+
+@pytest.fixture
+def site(tmp_path):
+    (tmp_path / "pages").mkdir()
+    (tmp_path / "pages/start.html").write_text("<h1>Start here</h1><p>Lecture: {{lecture}}</p>")
+    (tmp_path / "pages/lec01.html").write_text("<h2>Lecture 1</h2>\n<p>Objects.</p>")
+    (tmp_path / "pages/img").mkdir()
+    (tmp_path / "pages/img/shot.png").write_bytes(b"\x89PNG fake")
+    (tmp_path / "pages/setup.html").write_text(
+        '<p><img src="img/shot.png" alt="Store"> <img src="https://example.com/x.png"></p>')
+    (tmp_path / "syllabus.html").write_text("<p>Syllabus</p>")
+    (tmp_path / "lec01.pdf").write_bytes(b"%PDF-1.4 fake slides")
+    (tmp_path / "hello.py").write_text("print('hello')\n")
+    manifest = {
+        "courses": [{"id": 42, "vars": {"lecture": "A", "quiz_due": "2027-01-05 14:00"}}],
+        "syllabus": "syllabus.html",
+        "front_page": "Start here",
+        "assignment_groups": [{"name": "Quizzes", "weight": 20}],
+        "pages": [{"title": "Start here", "file": "pages/start.html"}],
+        "modules": [{"name": "Week 0", "items": [{"page": "Python setup guide", "file": "pages/setup.html"}]},
+                    {"name": "Week 1", "items": [
+            {"header": "Lecture"},
+            {"page": "Lecture 1 notes", "file": "pages/lec01.html"},
+            {"file": "lec01.pdf", "title": "Lecture 1 slides (PDF)", "folder": "Lecture 1"},
+            {"file": "hello.py", "folder": "Lecture 1/demos"},
+            {"url": "https://docs.python.org/3/", "title": "Python docs"},
+            {"assignment": "Lecture Quiz 1", "points": 100, "submission": "on_paper",
+             "due": "{{quiz_due}}", "group": "Quizzes"},
+        ]}],
+    }
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    return path
+
+
+@pytest.fixture
+def run(monkeypatch, capsys):
+    monkeypatch.setenv("CANVAS_API_TOKEN", GOOD_TOKEN)
+    servers = []
+
+    def run(course, *argv):
+        fake = FakeCanvas(app=course)
+        course.base_url = fake.base_url
+        servers.append(fake)
+        code = cli.main(["--base-url", fake.base_url, *argv])
+        run.requests += fake.requests
+        return code, capsys.readouterr()
+
+    run.requests = []
+    yield run
+    for s in servers:
+        s.close()
+
+
+def test_dry_run_writes_nothing(run, site):
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site))
+    assert code == 0 and course.writes == []
+    for line in ["create   page          Start here", "upload   file          Lecture 1/lec01.pdf  [unpublished]",
+                 "create   module        Week 1", "create   assignment    Lecture Quiz 1  [unpublished]"]:
+        assert line in out.out
+
+
+def test_push_creates_everything_unpublished_then_rerun_is_a_no_op(run, site):
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert "read back: Canvas matches the manifest" in out.out
+    assert all(not p["published"] for p in course.pages.values())
+    assert all(f["locked"] for f in course.files.values() if f["display_name"] != "shot.png")
+    (a,) = course.assignments.values()
+    assert not a["published"] and a["submission_types"] == ["on_paper"] and a["points_possible"] == 100
+    assert a["due_at"] == "2027-01-05T19:00:00Z"                        # 2 pm EST
+    mod = list(course.modules.values())[1]
+    assert not mod["published"]
+    assert [i["title"] for i in mod["items"]] == [
+        "Lecture", "Lecture 1 notes", "Lecture 1 slides (PDF)", "hello.py", "Python docs", "Lecture Quiz 1"]
+    assert course.pages["start-here"]["body"].endswith("Lecture: A</p>")
+    assert course.course["syllabus_body"] == "<p>Syllabus</p>"
+    assert course.course["default_view"] == "modules"                   # push never sets the home page
+
+    course.writes.clear()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0 and course.writes == [] and "nothing to do" in out.out
+
+
+def test_token_never_goes_to_file_storage(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    run(course, "content", "push", str(site))                            # compares files: downloads them
+    storage = [(p, auth) for p, _, auth in run.requests if p.startswith(("/upload/", "/download/"))]
+    assert {p.split("/")[1] for p, _ in storage} == {"upload", "download"}
+    assert all(auth is None for _, auth in storage)
+
+
+def test_changed_page_and_file_update_in_place(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    (site.parent / "pages/lec01.html").write_text("<h2>Lecture 1</h2><p>Objects, revised.</p>")
+    (site.parent / "lec01.pdf").write_bytes(b"%PDF-1.4 new slides!")      # same size, new content
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert "update   page          Lecture 1 notes" in out.out
+    assert "replace  file          Lecture 1/lec01.pdf" in out.out
+    assert "relink" in out.out                                           # the module item follows the new file
+    assert len(course.pages) == 3 and len(course.files) == 3
+    (pdf,) = [f for f in course.files.values() if f["display_name"] == "lec01.pdf"]
+    assert pdf["locked"]                                                 # still hidden after replacing
+    mod = list(course.modules.values())[1]
+    assert [i["content_id"] for i in mod["items"] if i["type"] == "File"][0] == pdf["id"]
+
+
+def test_whitespace_only_html_change_is_same(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    (site.parent / "pages/lec01.html").write_text("<h2>Lecture 1</h2>   <p>Objects.</p>\n\n")
+    course.writes.clear()
+    run(course, "content", "push", str(site), "--apply")
+    assert course.writes == []
+
+
+def test_items_not_in_the_manifest_are_left_alone(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    mod = list(course.modules.values())[1]
+    mod["items"].insert(0, {"id": 999, "type": "SubHeader", "title": "Mine", "published": True})
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert "extra    item          Mine (SubHeader, left alone)" in out.out
+    assert [i["title"] for i in mod["items"]][-1] == "Mine"              # moved after the manifest's items
+    assert any(i["id"] == 999 for i in mod["items"])
+
+
+def test_publish_makes_it_visible_and_sets_the_front_page(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    code, out = run(course, "content", "publish", str(site))
+    assert code == 0 and "publish  page          Start here" in out.out
+    assert not course.pages["start-here"]["published"]                   # dry run
+    code, out = run(course, "content", "publish", str(site), "--apply")
+    assert code == 0, out
+    assert all(p["published"] for p in course.pages.values())
+    assert not any(f["locked"] for f in course.files.values())
+    assert all(a["published"] for a in course.assignments.values())
+    for mod in course.modules.values():
+        assert mod["published"] and all(i["published"] for i in course._items(mod))
+    assert course.pages["start-here"]["front_page"] and course.course["default_view"] == "wiki"
+
+
+def test_publish_one_module_leaves_the_rest(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    code, out = run(course, "content", "publish", str(site), "--module", "Week 1", "--apply")
+    assert not course.pages["python-setup-guide"]["published"]
+    assert code == 0, out
+    assert not course.pages["start-here"]["published"]
+    assert course.pages["lecture-1-notes"]["published"]
+    assert course.course["default_view"] == "modules"
+
+
+def test_undefined_var_stops_before_any_write(run, site):
+    m = json.loads(site.read_text())
+    m["courses"].append({"id": 43, "vars": {"lecture": "B"}})            # no quiz_due
+    site.write_text(json.dumps(m))
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 1 and "{{quiz_due}} is not defined" in out.err
+    assert course.writes == []
+
+
+def test_manifest_errors(tmp_path):
+    p = tmp_path / "m.json"
+    p.write_text(json.dumps({"courses": [42], "modules": [{"name": "W", "items": [{"file": "nope.pdf"}]}]}))
+    with pytest.raises(content.ContentError, match="no such file nope.pdf"):
+        content.load_manifest(p)
+    p.write_text(json.dumps({"courses": [42], "front_page": "X"}))
+    with pytest.raises(content.ContentError, match="front_page"):
+        content.load_manifest(p)
+    with pytest.raises(content.ContentError, match="due date"):
+        content.parse_due("Jan 5")
+
+
+def test_course_not_in_manifest_is_refused(run, site):
+    code, out = run(FakeContentCourse(), "content", "push", str(site), "--course", "18861")
+    assert code == 1 and "not in the manifest" in out.err
+
+
+def test_due_date_without_time_is_end_of_day():
+    assert content.parse_due("2027-03-12").isoformat() == "2027-03-12T23:59:00-05:00"
+
+
+def test_page_images_are_uploaded_and_linked(run, site):
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site))
+    assert "upload   file          page files/shot.png  [link only]" in out.out
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    (img,) = [f for f in course.files.values() if f["display_name"] == "shot.png"]
+    assert img["hidden"] and not img["locked"]                          # shown in the page, not listed in Files
+    body = course.pages["python-setup-guide"]["body"]
+    assert f'<img src="/courses/42/files/{img["id"]}/preview" alt="Store">' in body
+    assert 'src="https://example.com/x.png"' in body                     # remote images untouched
+    course.writes.clear()
+    run(course, "content", "push", str(site), "--apply")
+    assert course.writes == []
+
+
+def test_missing_page_image_is_a_manifest_error(site):
+    (site.parent / "pages/img/shot.png").unlink()
+    with pytest.raises(content.ContentError, match="no such file pages/img/shot.png"):
+        content.load_manifest(site)

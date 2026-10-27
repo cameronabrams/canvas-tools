@@ -11,7 +11,7 @@ from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 from .sandbox import SandboxError, clean, seed
-from . import grades, timetable
+from . import content, grades, timetable
 
 TOKEN_STEPS = """\
 To create a token:
@@ -215,6 +215,19 @@ def cmd_calendar_timetable(args):
     return 0
 
 
+def cmd_content(args):
+    canvas = _canvas(args)
+    manifest = content.load_manifest(args.manifest)
+    step = args.content_command
+    left = content.run(canvas, manifest, step, apply=args.apply, courses=args.course,
+                       modules=getattr(args, "module", None))
+    if not args.apply:
+        print("Dry run: nothing was changed. Re-run with --apply to make the changes above."
+              + ("\nPush never publishes: new content is unpublished and files are hidden." if step == "push" else ""))
+        return 0
+    return 1 if left else 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="canvas-tools", description=__doc__)
     p.add_argument("--base-url", help="Canvas URL (default: $CANVAS_BASE_URL, then the one saved at login)")
@@ -272,6 +285,20 @@ def build_parser():
     tt.add_argument("--apply", action="store_true", help="write the events (default: show them only)")
     tt.set_defaults(func=cmd_calendar_timetable)
 
+    ct = sub.add_parser("content", help="pages, files, modules and assignments from a manifest (writes)")
+    ct_sub = ct.add_subparsers(dest="content_command", required=True)
+    for name, text in [("push", "create or update the manifest's content, all unpublished"),
+                       ("publish", "make the manifest's content visible and set the front page")]:
+        c = ct_sub.add_parser(name, help=text)
+        c.add_argument("manifest", help="JSON manifest (see README)")
+        c.add_argument("--course", type=int, action="append", metavar="ID",
+                       help="only this course from the manifest (repeatable)")
+        if name == "publish":
+            c.add_argument("--module", action="append", metavar="NAME",
+                           help="only this module and its items (repeatable); skips the front page")
+        c.add_argument("--apply", action="store_true", help="make the changes (default: show them only)")
+        c.set_defaults(func=cmd_content)
+
     sandbox = sub.add_parser("sandbox", help="put test data into a sandbox course, or take it out (writes)")
     sandbox_sub = sandbox.add_subparsers(dest="sandbox_command", required=True)
     for name, text in [("seed", "create [sandbox] assignments and grade them for the Test Student"),
@@ -288,7 +315,7 @@ def main(argv=None):
     try:
         return args.func(args)
     except (credentials.CredentialError, AuthError, CanvasError, SandboxError, grades.GradeUploadError,
-            timetable.ScheduleError) as e:
+            timetable.ScheduleError, content.ContentError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

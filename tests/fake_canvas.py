@@ -6,6 +6,22 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GOOD_TOKEN = "1234~goodtokenvalue"
+OPEN_PATHS = ("/upload/", "/download/")   # file storage: no token expected, raw bodies
+
+
+class Raw:
+    """A non-JSON response from an app: status, headers, bytes."""
+
+    def __init__(self, status, headers=(), body=b""):
+        self.status, self.headers, self.body = status, list(headers), body
+
+
+class Error(Exception):
+    """Raised by an app for a Canvas error response."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status, self.message = status, message
 
 
 class FakeCanvas:
@@ -53,10 +69,15 @@ class FakeCanvas:
         parsed = urllib.parse.urlparse(h.path)
         query = urllib.parse.parse_qs(parsed.query)
         length = int(h.headers.get("Content-Length") or 0)
-        form = urllib.parse.parse_qs(h.rfile.read(length).decode()) if length else {}
+        raw = h.rfile.read(length) if length else b""
+        is_open = parsed.path.startswith(OPEN_PATHS)
+        if is_open:
+            form = {"_raw": raw, "_ctype": h.headers.get("Content-Type", "")}
+        else:
+            form = urllib.parse.parse_qs(raw.decode()) if raw else {}
         self.requests.append((parsed.path, query, h.headers.get("Authorization")))
         self.methods = getattr(self, "methods", []) + [h.command]
-        if h.headers.get("Authorization") != f"Bearer {GOOD_TOKEN}":
+        if not is_open and h.headers.get("Authorization") != f"Bearer {GOOD_TOKEN}":
             return self._send(h, 401, {"errors": [{"message": "Invalid access token."}]},
                               [("WWW-Authenticate", 'Bearer realm="canvas-lms"')])
         if self.throttle_remaining:
@@ -72,6 +93,16 @@ class FakeCanvas:
                     data = data(query)
         except KeyError:
             return self._send(h, 404, {"errors": [{"message": "The specified resource does not exist."}]})
+        except Error as e:
+            return self._send(h, e.status, {"errors": [{"message": e.message}]})
+        if isinstance(data, Raw):
+            h.send_response(data.status)
+            for k, v in data.headers:
+                h.send_header(k, v)
+            h.send_header("Content-Length", str(len(data.body)))
+            h.end_headers()
+            h.wfile.write(data.body)
+            return None
         if not isinstance(data, list):
             return self._send(h, 200, data)
         per_page = int(query.get("per_page", ["10"])[0])

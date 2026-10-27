@@ -7,6 +7,7 @@ behaviour this follows.
 import json
 import random
 import re
+import secrets
 import time
 import urllib.error
 import urllib.parse
@@ -95,8 +96,14 @@ class Canvas:
             path = "/api/v1/" + path.lstrip("/")
         return self.base_url + path
 
-    def _open(self, request):
-        return urllib.request.urlopen(request, timeout=self.timeout)
+    def _open(self, request, follow=True):
+        if follow:
+            return urllib.request.urlopen(request, timeout=self.timeout)
+        return urllib.request.build_opener(_NoRedirect).open(request, timeout=self.timeout)
+
+    def _same_host(self, url):
+        a, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(self.base_url)
+        return (a.scheme, a.netloc) == (b.scheme, b.netloc)
 
     def request(self, method, path, params=None, data=None):
         """Send one request; return (parsed JSON body, response headers)."""
@@ -181,3 +188,83 @@ class Canvas:
 
     def whoami(self):
         return self.get("users/self")
+
+    def upload_file(self, endpoint, local_path, name, content_type, params=None):
+        """Canvas's three-step file upload; returns the file object.
+
+        Step 2 goes to the upload URL Canvas hands out, usually a storage
+        service on another host: it gets the signed upload params and the file,
+        never the token. Confirmation (step 3) is fetched with the token only
+        from the Canvas host itself.
+        """
+        with open(local_path, "rb") as f:
+            data = f.read()
+        pre = self.post(endpoint, dict(params or {}, name=name, size=len(data), content_type=content_type))
+        body, ctype = _multipart(pre.get("upload_params") or {}, pre.get("file_param") or "file",
+                                 name, data, content_type)
+        target = pre["upload_url"]
+        req = urllib.request.Request(target, data=body, method="POST")
+        req.add_header("Content-Type", ctype)
+        req.add_header("Accept", "application/json")
+        req.add_header("User-Agent", USER_AGENT)
+        try:
+            with self._open(req, follow=False) as resp:
+                status, headers, raw = resp.status, resp.headers, resp.read()
+        except urllib.error.HTTPError as e:
+            if not 300 <= e.code < 400:
+                text = e.read().decode("utf-8", "replace")[:300]
+                raise CanvasError(e.code, f"file upload failed: {text}", target.split("?", 1)[0]) from None
+            status, headers, raw = e.code, e.headers, b""
+        try:
+            result = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            result = {}
+        location = headers.get("Location") or (result.get("location") if isinstance(result, dict) else None)
+        if location and self._same_host(urllib.parse.urljoin(target, location)):
+            return self.get(urllib.parse.urljoin(target, location))
+        if isinstance(result, dict) and "id" in result:
+            return result
+        raise CanvasError(status, "file upload gave neither a file nor a Canvas confirmation URL",
+                          target.split("?", 1)[0])
+
+    def download(self, url, max_redirects=5):
+        """The bytes behind a Canvas file URL.
+
+        The token is sent only to the Canvas host; redirects to file storage
+        are followed without it.
+        """
+        for _ in range(max_redirects + 1):
+            req = urllib.request.Request(url)
+            req.add_header("User-Agent", USER_AGENT)
+            if self._same_host(url):
+                req.add_header("Authorization", f"Bearer {self._token}")
+            try:
+                with self._open(req, follow=False) as resp:
+                    return resp.read()
+            except urllib.error.HTTPError as e:
+                if 300 <= e.code < 400 and e.headers.get("Location"):
+                    url = urllib.parse.urljoin(url, e.headers["Location"])
+                    continue
+                raise self._error(e, e.read().decode("utf-8", "replace"), url) from None
+        raise CanvasError(310, "too many redirects", url.split("?", 1)[0])
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Hand 3xx responses back as HTTPError, so headers are never carried to another host."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _multipart(fields, file_field, filename, data, content_type):
+    boundary = "canvas-tools-" + secrets.token_hex(16)
+    quote = lambda s: str(s).replace("\\", "\\\\").replace('"', '\\"')
+    out = []
+    for key, value in fields.items():
+        out.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{quote(key)}"\r\n\r\n'
+                   f"{value}\r\n".encode())
+    out.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{quote(file_field)}"; '
+               f'filename="{quote(filename)}"\r\nContent-Type: {content_type}\r\n\r\n'.encode()
+               + data + b"\r\n")
+    out.append(f"--{boundary}--\r\n".encode())
+    return b"".join(out), f"multipart/form-data; boundary={boundary}"

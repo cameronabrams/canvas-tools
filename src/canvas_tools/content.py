@@ -1,0 +1,617 @@
+"""Course content from a JSON manifest: pages, files, modules, assignments.
+
+`push` makes each course match the manifest. Whatever it creates is
+unpublished, and files are uploaded locked (hidden from students), so push
+never makes anything visible. Re-running updates in place and leaves
+unchanged items alone. `publish` is the separate step that makes the
+manifest's content visible and sets the front page, which Canvas requires to
+be published.
+
+Both walk the manifest with apply=False (report only) or apply=True (report
+and write). After writing, a second walk with apply=False reads everything
+back and must find nothing left to do.
+
+Items are matched by name: pages by title, files by folder and file name
+(compared by content, so an unchanged file is not uploaded again), modules by
+name, module items by type and title, assignments and assignment groups by
+name. Nothing that is not in the manifest is changed or deleted.
+"""
+
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import urllib.parse
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
+
+from .client import CanvasError
+
+TZ = ZoneInfo("America/New_York")
+SUBMISSION_TYPES = ("on_paper", "none")
+ITEM_KEYS = ("page", "assignment", "url", "header", "file")   # "file" last: pages have a file too
+PAGE_FILES = "page files"                    # default folder for images in pages
+LOCKED = {"locked": True, "hidden": False}  # unpublished: students cannot open it
+LINK_ONLY = {"locked": False, "hidden": True}
+_IMG = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2""", re.IGNORECASE)
+ITEM_TYPES = {"page": "Page", "file": "File", "assignment": "Assignment", "url": "ExternalUrl",
+              "header": "SubHeader"}
+
+
+class ContentError(Exception):
+    pass
+
+
+# ── manifest ──────────────────────────────────────────────────────────────────
+
+_VAR = re.compile(r"\{\{\s*(\w+)\s*\}\}")
+
+
+def substitute(text, variables, where):
+    def replace(m):
+        if m[1] not in variables:
+            raise ContentError(f"{where}: {{{{{m[1]}}}}} is not defined for this course")
+        return str(variables[m[1]])
+    return _VAR.sub(replace, text)
+
+
+def _subst_all(value, variables, where):
+    if isinstance(value, str):
+        return substitute(value, variables, where)
+    if isinstance(value, list):
+        return [_subst_all(v, variables, where) for v in value]
+    if isinstance(value, dict):
+        return {k: _subst_all(v, variables, where) for k, v in value.items()}
+    return value
+
+
+def _item_kind(item, where):
+    kinds = [k for k in ITEM_KEYS if k in item]
+    if "page" in kinds or "assignment" in kinds:
+        kinds = [k for k in kinds if k != "file"]
+    if len(kinds) != 1:
+        raise ContentError(f"{where}: an item needs exactly one of page, file, assignment, url, header")
+    return kinds[0]
+
+
+def load_manifest(path):
+    """Read and check a manifest; every referenced file must exist before anything is sent."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            m = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        raise ContentError(f"{path}: {e}") from None
+    base = os.path.dirname(os.path.abspath(path))
+    m["_dir"] = base
+
+    courses = []
+    for c in m.get("courses") or []:
+        c = {"id": c} if isinstance(c, (int, str)) else c
+        if not str(c.get("id", "")).isdigit():
+            raise ContentError(f"{path}: every course needs a numeric id")
+        courses.append({"id": int(c["id"]), "vars": c.get("vars") or {}})
+    if not courses:
+        raise ContentError(f"{path}: no courses listed")
+    m["courses"] = courses
+
+    def need(rel, where):
+        if not os.path.isfile(os.path.join(base, rel)):
+            raise ContentError(f"{where}: no such file {rel} (paths are relative to the manifest)")
+
+    titles = {}
+    for p in m.get("pages") or []:
+        if "title" not in p or "file" not in p:
+            raise ContentError(f"{path}: pages need a title and a file")
+        need(p["file"], f'page "{p["title"]}"')
+        titles[p["title"]] = p["file"]
+    if m.get("syllabus"):
+        need(m["syllabus"], "syllabus")
+    names = set()
+    for mod in m.get("modules") or []:
+        if not mod.get("name"):
+            raise ContentError(f"{path}: every module needs a name")
+        if mod["name"] in names:
+            raise ContentError(f'{path}: module "{mod["name"]}" is listed twice')
+        names.add(mod["name"])
+        for i, item in enumerate(mod.get("items") or [], 1):
+            where = f'module "{mod["name"]}", item {i}'
+            kind = _item_kind(item, where)
+            if kind == "page":
+                if "file" not in item:
+                    raise ContentError(f"{where}: a page item needs a file")
+                need(item["file"], where)
+                if titles.setdefault(item["page"], item["file"]) != item["file"]:
+                    raise ContentError(f'{where}: page "{item["page"]}" is given two different files')
+            elif kind == "file":
+                need(item["file"], where)
+            elif kind == "assignment":
+                if item.get("submission", "none") not in SUBMISSION_TYPES:
+                    raise ContentError(f"{where}: submission must be one of {', '.join(SUBMISSION_TYPES)}")
+                if item.get("description_file"):
+                    need(item["description_file"], where)
+            elif kind == "url" and not item.get("title"):
+                raise ContentError(f"{where}: a url item needs a title")
+    images = {}
+    for rel in set(titles.values()):
+        with open(os.path.join(base, rel), encoding="utf-8") as f:
+            for mm in _IMG.finditer(f.read()):
+                img = _local_image(rel, mm[3])
+                if img is None:
+                    continue
+                need(img, f"image in {rel}")
+                if images.setdefault(os.path.basename(img), img) != img:
+                    raise ContentError(f"{path}: two page images are named {os.path.basename(img)} "
+                                       f"({images[os.path.basename(img)]}, {img}); they share one folder")
+    if m.get("front_page") and m["front_page"] not in titles:
+        raise ContentError(f'{path}: front_page "{m["front_page"]}" is not one of the pages')
+    return m
+
+
+def course_spec(manifest, course):
+    """The manifest for one course: {{vars}} filled in, items normalised."""
+    v = course["vars"]
+    spec = {k: _subst_all(manifest.get(k), v, f"course {course['id']}")
+            for k in ("syllabus", "front_page", "assignment_groups", "pages", "modules", "page_files_folder")}
+    spec["id"], spec["vars"], spec["_dir"] = course["id"], v, manifest["_dir"]
+    for mod in spec["modules"] or []:
+        for item in mod.get("items") or []:
+            kind = _item_kind(item, mod["name"])
+            item["_type"] = ITEM_TYPES[kind]
+            if kind == "file":
+                item["_name"] = os.path.basename(item["file"])
+                item.setdefault("title", item["_name"])
+                item["folder"] = (item.get("folder") or "").strip("/")
+            else:
+                item["title"] = item.get("title") or item[kind]
+    return spec
+
+
+def parse_due(text):
+    """'YYYY-MM-DD HH:MM' (America/New_York), or 'YYYY-MM-DD' meaning 23:59."""
+    if not text:
+        return None
+    try:
+        if len(text.strip()) == 10:
+            d = datetime.combine(datetime.strptime(text.strip(), "%Y-%m-%d").date(), time(23, 59))
+        else:
+            d = datetime.strptime(text.strip(), "%Y-%m-%d %H:%M")
+    except ValueError:
+        raise ContentError(f"due date {text!r}: use YYYY-MM-DD HH:MM or YYYY-MM-DD") from None
+    return d.replace(tzinfo=TZ)
+
+
+def _canvas_time(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+
+
+def _norm_html(html):
+    return re.sub(r"\s+", " ", html or "").strip()
+
+
+def _html(spec, rel):
+    with open(os.path.join(spec["_dir"], rel), encoding="utf-8") as f:
+        return substitute(f.read(), spec["vars"], rel)
+
+
+def _content_type(name):
+    if name.endswith(".py"):
+        return "text/x-python"
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+# ── walking a course ──────────────────────────────────────────────────────────
+
+class Walk:
+    """One pass over one course. `act` reports each step and, with apply, does it."""
+
+    def __init__(self, canvas, spec, apply, say):
+        self.c, self.spec, self.apply, self.say = canvas, spec, apply, say
+        self.course = f"courses/{spec['id']}"
+        self.pending = []           # steps that would change something
+        self._folders = {}          # folder path -> {file name: file}
+        self._pushed = {}           # local path -> file, once handled in this pass
+
+    def act(self, verb, kind, title, state="", do=None):
+        note = f"  [{state}]" if state else ""
+        self.say(f"  {verb:<9}{kind:<14}{title}{note}")
+        if verb in ("same", "extra"):
+            return None
+        self.pending.append((verb, kind, title))
+        if self.apply and do:
+            return do()
+        return None
+
+    # pages ---------------------------------------------------------------------
+
+    def page_specs(self):
+        seen = {}
+        for p in self.spec["pages"] or []:
+            seen.setdefault(p["title"], p["file"])
+        for mod in self.spec["modules"] or []:
+            for item in mod.get("items") or []:
+                if item["_type"] == "Page":
+                    seen.setdefault(item["page"], item["file"])
+        return seen
+
+    def existing_pages(self):
+        pages = {}
+        for p in self.c.get_all(f"{self.course}/pages"):
+            pages.setdefault(p["title"], p)
+        return pages
+
+    def push_pages(self):
+        existing = self.existing_pages()
+        self.pages = {}
+        for title, rel in self.page_specs().items():
+            body = self.page_body(rel)
+            page = existing.get(title)
+            if page is None:
+                self.pages[title] = self.act("create", "page", title, "unpublished", lambda: self.c.post(
+                    f"{self.course}/pages",
+                    {"wiki_page[title]": title, "wiki_page[body]": body, "wiki_page[published]": False}))
+                continue
+            state = _pub(page.get("published"))
+            current = self.c.get(f"{self.course}/pages/{page['url']}").get("body")
+            if _norm_html(current) == _norm_html(body):
+                self.act("same", "page", title, state)
+                self.pages[title] = page
+            else:
+                self.pages[title] = self.act("update", "page", title, state, lambda: self.c.put(
+                    f"{self.course}/pages/{page['url']}", {"wiki_page[body]": body})) or page
+
+    def push_syllabus(self):
+        if not self.spec["syllabus"]:
+            return
+        body = _html(self.spec, self.spec["syllabus"])
+        current = self.c.get(self.course, {"include[]": ["syllabus_body"]}).get("syllabus_body")
+        if _norm_html(current) == _norm_html(body):
+            self.act("same", "syllabus", self.spec["syllabus"])
+        else:
+            self.act("update", "syllabus", self.spec["syllabus"],
+                     do=lambda: self.c.put(self.course, {"course[syllabus_body]": body}))
+
+    # files ---------------------------------------------------------------------
+
+    def folder_files(self, folder):
+        if folder not in self._folders:
+            try:
+                chain = self.c.get(f"{self.course}/folders/by_path/{urllib.parse.quote(folder)}".rstrip("/"))
+            except CanvasError as e:
+                if e.status != 404:
+                    raise
+                chain = []
+            files = self.c.get_all(f"folders/{chain[-1]['id']}/files") if chain else []
+            self._folders[folder] = {f["display_name"]: f for f in files}
+        return self._folders[folder]
+
+    def push_file(self, item, new_state=LOCKED):
+        """Upload a file unless Canvas has it already, byte for byte.
+
+        A new file gets new_state; a replaced one keeps the state it had.
+        """
+        if item["file"] in self._pushed:
+            return self._pushed[item["file"]]
+        local = os.path.join(self.spec["_dir"], item["file"])
+        name, folder = item["_name"], item["folder"]
+        label = f"{folder}/{name}" if folder else name
+        existing = self.folder_files(folder).get(name)
+
+        def upload(state):
+            f = self.c.upload_file(f"{self.course}/files", local, name, _content_type(name),
+                                   {"parent_folder_path": folder or None, "on_duplicate": "overwrite"})
+            differs = {k: v for k, v in state.items() if bool(f.get(k)) != v}
+            if differs:
+                f = self.c.put(f"files/{f['id']}", differs)
+            self._folders.setdefault(folder, {})[name] = f
+            return f
+
+        if existing is None:
+            f = self.act("upload", "file", label, _file_state(new_state), lambda: upload(new_state))
+        else:
+            with open(local, "rb") as fh:
+                data = fh.read()
+            if existing.get("size") == len(data) and \
+                    hashlib.sha256(self.c.download(existing["url"])).digest() == hashlib.sha256(data).digest():
+                self.act("same", "file", label, _file_state(existing))
+                f = existing
+            else:
+                keep = {k: bool(existing.get(k)) for k in LOCKED}
+                f = self.act("replace", "file", label, _file_state(existing), lambda: upload(keep)) or existing
+        self._pushed[item["file"]] = f
+        return f
+
+    def page_body(self, rel):
+        """A page's HTML, with each local <img src> uploaded and pointed at the Canvas file.
+
+        Page images are uploaded hidden but not locked: not listed in Files,
+        yet shown wherever the page is, once the page itself is published.
+        """
+        folder = (self.spec.get("page_files_folder") or PAGE_FILES).strip("/")
+
+        def swap(m):
+            path = _local_image(rel, m[3])
+            if path is None:
+                return m[0]
+            f = self.push_file({"file": path, "_name": os.path.basename(path), "folder": folder}, LINK_ONLY)
+            if not f:                       # dry run: not uploaded yet
+                return m[0]
+            return f"{m[1]}{m[2]}/courses/{self.spec['id']}/files/{f['id']}/preview{m[2]}"
+
+        return _IMG.sub(swap, _html(self.spec, rel))
+
+    # assignments ---------------------------------------------------------------
+
+    def push_groups(self):
+        self.groups = {g["name"]: g for g in self.c.get_all(f"{self.course}/assignment_groups")}
+        for g in self.spec["assignment_groups"] or []:
+            name, weight = g["name"], g.get("weight")
+            cur = self.groups.get(name)
+            if cur is None:
+                data = {"name": name, "group_weight": weight}
+                self.groups[name] = self.act("create", "group", name, do=lambda: self.c.post(
+                    f"{self.course}/assignment_groups", data))
+            elif weight is not None and float(cur.get("group_weight") or 0) != float(weight):
+                self.act("update", "group", f"{name} (weight {cur.get('group_weight')} -> {weight})",
+                         do=lambda: self.c.put(f"{self.course}/assignment_groups/{cur['id']}",
+                                               {"group_weight": weight}))
+            else:
+                self.act("same", "group", name)
+
+    def push_assignment(self, item, existing):
+        name = item["assignment"]
+        want = {"assignment[submission_types][]": [item.get("submission", "none")]}
+        if "points" in item:
+            want["assignment[points_possible]"] = item["points"]
+        due = parse_due(item.get("due"))
+        if due:
+            want["assignment[due_at]"] = due.isoformat()
+        if item.get("group"):
+            group = self.groups.get(item["group"])
+            if group is None:
+                if not self.apply:      # the group is created by this run
+                    group = {"id": None}
+                else:
+                    raise ContentError(f'assignment "{name}": no assignment group "{item["group"]}"')
+            want["assignment[assignment_group_id]"] = group["id"]
+        if item.get("description_file"):
+            want["assignment[description]"] = _html(self.spec, item["description_file"])
+
+        cur = existing.get(name)
+        if cur is None:
+            data = dict(want, **{"assignment[name]": name, "assignment[published]": False})
+            return self.act("create", "assignment", name, "unpublished",
+                            lambda: self.c.post(f"{self.course}/assignments", data))
+        changed = {k: v for k, v in want.items() if not _assignment_same(k, cur, v)}
+        state = _pub(cur.get("published"))
+        if not changed:
+            self.act("same", "assignment", name, state)
+            return cur
+        fields = ", ".join(k.removeprefix("assignment[").split("]")[0] for k in changed)
+        return self.act("update", "assignment", f"{name} ({fields})", state, lambda: self.c.put(
+            f"{self.course}/assignments/{cur['id']}", changed)) or cur
+
+    # modules -------------------------------------------------------------------
+
+    def push_module(self, mod, modules, content):
+        name = mod["name"]
+        cur = modules.get(name)
+        if cur is None:
+            def create():
+                m = self.c.post(f"{self.course}/modules", {"module[name]": name})
+                if m.get("published"):
+                    m = self.c.put(f"{self.course}/modules/{m['id']}", {"module[published]": False})
+                return m
+            cur = self.act("create", "module", name, "unpublished", create)
+            items = []
+        else:
+            self.act("same", "module", name, _pub(cur.get("published")))
+            items = self.c.get_all(f"{self.course}/modules/{cur['id']}/items")
+        for pos, item in enumerate(mod.get("items") or [], 1):
+            items = self.push_item(cur, item, pos, items, content)
+        wanted = {(i["_type"], i["title"]) for i in mod.get("items") or []}
+        for it in items:
+            if (it["type"], it["title"]) not in wanted:
+                self.act("extra", "item", f'{it["title"]} ({it["type"]}, left alone)')
+
+    def push_item(self, module, item, pos, items, content):
+        typ, title = item["_type"], item["title"]
+        target = content.get((typ, title))
+        kind = f"  {typ}"
+        cur = next((i for i in items if i["type"] == typ and i["title"] == title), None)
+        mid = module["id"] if module else None
+        base = f"{self.course}/modules/{mid}/items"
+
+        def create():
+            data = {"module_item[type]": typ, "module_item[title]": title, "module_item[position]": pos}
+            if typ == "Page":
+                data["module_item[page_url]"] = target["url"]
+            elif typ in ("File", "Assignment"):
+                data["module_item[content_id]"] = target["id"]
+            elif typ == "ExternalUrl":
+                data["module_item[external_url]"] = item["url"]
+                data["module_item[new_tab]"] = bool(item.get("new_tab", True))
+            it = self.c.post(base, data)
+            if typ in ("ExternalUrl", "SubHeader") and it.get("published"):
+                it = self.c.put(f"{base}/{it['id']}", {"module_item[published]": False})
+            return it
+
+        def refreshed(_=None):
+            return self.c.get_all(base) if self.apply and mid else items
+
+        if cur is None:
+            return refreshed(self.act("create", kind, title, "unpublished", create))
+        if target is not None and _points_elsewhere(cur, typ, target):
+            def recreate():
+                self.c.delete(f"{base}/{cur['id']}")
+                return create()
+            return refreshed(self.act("relink", kind, f"{title} (content was replaced)", do=recreate))
+        if typ == "ExternalUrl" and cur.get("external_url") != item["url"]:
+            return refreshed(self.act("update", kind, f"{title} (url)", do=lambda: self.c.put(
+                f"{base}/{cur['id']}", {"module_item[external_url]": item["url"]})))
+        if cur.get("position") != pos:
+            return refreshed(self.act("move", kind, f"{title} ({cur.get('position')} -> {pos})",
+                                      do=lambda: self.c.put(f"{base}/{cur['id']}",
+                                                            {"module_item[position]": pos})))
+        self.act("same", kind, title, _pub(cur.get("published")))
+        return items
+
+    # the whole course ----------------------------------------------------------
+
+    def push(self):
+        self.push_groups()
+        self.push_pages()
+        self.push_syllabus()
+        content = {("Page", t): p for t, p in self.pages.items() if p}
+        existing = {a["name"]: a for a in self.c.get_all(f"{self.course}/assignments")}
+        for mod in self.spec["modules"] or []:
+            for item in mod.get("items") or []:
+                if item["_type"] == "File":
+                    f = self.push_file(item)
+                    if f:
+                        content[("File", item["title"])] = f
+                elif item["_type"] == "Assignment":
+                    a = self.push_assignment(item, existing)
+                    if a:
+                        existing[item["assignment"]] = a
+                        content[("Assignment", item["title"])] = a
+        modules = {m["name"]: m for m in self.c.get_all(f"{self.course}/modules")}
+        for mod in self.spec["modules"] or []:
+            self.push_module(mod, modules, content)
+
+    def publish(self, only_modules=None):
+        """Make the manifest's content visible; with only_modules, just those modules."""
+        mods = [m for m in self.spec["modules"] or [] if not only_modules or m["name"] in only_modules]
+        missing = set(only_modules or ()) - {m["name"] for m in mods}
+        if missing:
+            raise ContentError(f"not in the manifest: module {', '.join(sorted(missing))}")
+        pages = self.existing_pages()
+        titles = [t for mod in mods for t in (i["page"] for i in mod.get("items") or [] if i["_type"] == "Page")]
+        if not only_modules:
+            titles = list(self.page_specs())
+        assignments = {a["name"]: a for a in self.c.get_all(f"{self.course}/assignments")}
+        modules = {m["name"]: m for m in self.c.get_all(f"{self.course}/modules")}
+
+        def gone(kind, title):
+            raise ContentError(f'course {self.spec["id"]}: {kind} "{title}" is not in Canvas; run content push first')
+
+        for title in dict.fromkeys(titles):
+            p = pages.get(title) or gone("page", title)
+            self._publish("page", title, p.get("published"), lambda p=p: self.c.put(
+                f"{self.course}/pages/{p['url']}", {"wiki_page[published]": True}))
+        for mod in mods:
+            for item in mod.get("items") or []:
+                if item["_type"] == "File":
+                    f = self.folder_files(item["folder"]).get(item["_name"]) or gone("file", item["file"])
+                    self._publish("file", item["title"], not f.get("locked"), lambda f=f: self.c.put(
+                        f"files/{f['id']}", {"locked": False}))
+                elif item["_type"] == "Assignment":
+                    a = assignments.get(item["assignment"]) or gone("assignment", item["assignment"])
+                    self._publish("assignment", item["assignment"], a.get("published"), lambda a=a: self.c.put(
+                        f"{self.course}/assignments/{a['id']}", {"assignment[published]": True}))
+            m = modules.get(mod["name"]) or gone("module", mod["name"])
+            self._publish("module", mod["name"], m.get("published"), lambda m=m: self.c.put(
+                f"{self.course}/modules/{m['id']}", {"module[published]": True}))
+            base = f"{self.course}/modules/{m['id']}/items"
+            wanted = {(i["_type"], i["title"]) for i in mod.get("items") or []}
+            for it in self.c.get_all(base):
+                if it["type"] in ("ExternalUrl", "SubHeader") and (it["type"], it["title"]) in wanted:
+                    self._publish(f"  {it['type']}", it["title"], it.get("published"), lambda it=it: self.c.put(
+                        f"{base}/{it['id']}", {"module_item[published]": True}))
+        front = self.spec["front_page"]
+        if front and not only_modules:
+            p = pages.get(front) or gone("page", front)
+            if p.get("front_page"):
+                self.act("same", "front page", front)
+            else:
+                self.act("set", "front page", front, do=lambda: self.c.put(
+                    f"{self.course}/pages/{p['url']}", {"wiki_page[front_page]": True}))
+            view = self.c.get(self.course).get("default_view")
+            if view == "wiki":
+                self.act("same", "home view", "front page")
+            else:
+                self.act("set", "home view", f"front page (was {view})", do=lambda: self.c.put(
+                    self.course, {"course[default_view]": "wiki"}))
+
+    def _publish(self, kind, title, published, do):
+        if published:
+            self.act("same", kind, title, "published")
+        else:
+            self.act("publish", kind, title, do=do)
+
+
+def _file_state(f):
+    if f.get("locked"):
+        return "unpublished"
+    return "link only" if f.get("hidden") else "visible"
+
+
+def _local_image(page_rel, src):
+    """The manifest-relative path of a page image, or None for a URL or absolute path."""
+    if re.match(r"([a-z][a-z0-9+.-]*:|/|#)", src, re.IGNORECASE):
+        return None
+    return os.path.normpath(os.path.join(os.path.dirname(page_rel), urllib.parse.unquote(src)))
+
+
+def _pub(published):
+    return "published" if published else "unpublished"
+
+
+def _points_elsewhere(item, typ, target):
+    if typ == "Page":
+        return item.get("page_url") != target.get("url")
+    if typ in ("File", "Assignment"):
+        return item.get("content_id") != target.get("id")
+    return False
+
+
+def _assignment_same(key, cur, value):
+    field = key.removeprefix("assignment[").split("]")[0]
+    have = cur.get(field)
+    if field == "submission_types":
+        return list(have or []) == list(value)
+    if field == "points_possible":
+        return have is not None and float(have) == float(value)
+    if field == "due_at":
+        return _canvas_time(have) == datetime.fromisoformat(value)
+    if field == "description":
+        return _norm_html(have) == _norm_html(value)
+    return have == value
+
+
+# ── running it ────────────────────────────────────────────────────────────────
+
+def run(canvas, manifest, step, apply=False, courses=None, modules=None, say=print):
+    """push or publish for each course; returns the steps still pending after apply."""
+    chosen = manifest["courses"]
+    if courses:
+        known = {c["id"] for c in chosen}
+        unknown = sorted(set(courses) - known)
+        if unknown:
+            raise ContentError(f"course {', '.join(map(str, unknown))} is not in the manifest")
+        chosen = [c for c in chosen if c["id"] in set(courses)]
+    specs = [course_spec(manifest, c) for c in chosen]   # every {{var}} resolves before any write
+
+    def walk(spec, apply, out):
+        w = Walk(canvas, spec, apply, out)
+        w.push() if step == "push" else w.publish(modules)
+        return w
+
+    leftover = []
+    for spec in specs:
+        name = canvas.get(f"courses/{spec['id']}").get("course_code", "")
+        say(f"Course {spec['id']} {name}:")
+        w = walk(spec, apply, say)
+        if apply and w.pending:
+            lines = []
+            check = walk(spec, False, lines.append)
+            if check.pending:
+                say(f"  read back: {len(check.pending)} step(s) still differ:")
+                for verb, kind, title in check.pending:
+                    say(f"    {verb} {kind.strip()} {title}")
+                leftover += [(spec["id"], *p) for p in check.pending]
+            else:
+                say(f"  read back: Canvas matches the manifest ({len(lines)} items checked)")
+        elif not w.pending:
+            say("  nothing to do")
+    return leftover

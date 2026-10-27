@@ -12,6 +12,7 @@ manages your API token and exports gradebooks; tools that write to Canvas
 - `canvas-tools export gradebook` snapshots a course gradebook to CSV + JSON (read-only)
 - `canvas-tools grades upload` posts one assignment's scores from a CSV column, after showing exactly what will change
 - `canvas-tools calendar timetable` puts class meeting times on each course's Canvas calendar
+- `canvas-tools content` builds pages, files, modules and assignments in many courses from one manifest
 - `canvas-tools sandbox` fills a sandbox course with test data for trying the tools, and removes it
 
 No third-party dependencies; Python 3.10+.
@@ -106,6 +107,57 @@ Times are America/New_York, including across the daylight-saving change.
 The events go to Canvas as the course's *timetable*: running it again with
 corrected dates or rooms replaces the previous timetable events instead of
 adding a second set.
+
+## Course content from a manifest
+
+```bash
+canvas-tools content push manifest.json                 # what would be created or changed
+canvas-tools content push manifest.json --apply         # do it: everything stays unpublished
+canvas-tools content publish manifest.json --apply      # make it visible, set the front page
+canvas-tools content publish manifest.json --module "Week 1: ..." --apply
+```
+
+The manifest is JSON. File paths are relative to it; `{{name}}` is filled in
+from each course's `vars`, in strings and in page HTML (an undefined name is an
+error before anything is sent).
+
+```json
+{
+  "courses": [{"id": 18861, "vars": {"quiz_due": "2027-01-05 15:50"}}, 20240],
+  "syllabus": "syllabus.html",
+  "front_page": "Start here",
+  "assignment_groups": [{"name": "Lecture quizzes", "weight": 20}],
+  "pages": [{"title": "Start here", "file": "pages/start.html"}],
+  "modules": [
+    {"name": "Week 1", "items": [
+      {"header": "Lecture 1"},
+      {"page": "Lecture 1 notes", "file": "pages/lec01.html"},
+      {"file": "slides/lec01.pdf", "title": "Lecture 1 slides (PDF)", "folder": "Lecture 1"},
+      {"url": "https://docs.python.org/3/", "title": "Python docs"},
+      {"assignment": "Lecture Quiz 1", "points": 100, "submission": "on_paper",
+       "due": "{{quiz_due}}", "group": "Lecture quizzes", "description_file": "quiz1.html"}
+    ]}
+  ]
+}
+```
+
+- **Matching**: pages by title, files by folder and name, modules by name,
+  module items by type and title, assignments and groups by name. A re-run
+  updates what changed and leaves the rest; files are compared byte for byte.
+  Nothing outside the manifest is changed or deleted, and new module items go
+  before any items of your own.
+- **Visibility**: `push` never publishes. Pages, assignments, modules and
+  module items are created unpublished and files are uploaded locked.
+  Updating something keeps whatever state it already has. `publish` publishes
+  only what the manifest names; the front page and the course home view are
+  set there, because Canvas requires the front page to be published.
+- **Images in pages**: a local `<img src="...">` is uploaded to the
+  `page files` folder (or `page_files_folder`) as hidden, not locked. That
+  means it is not listed in Files but shows in the page once the page is
+  published.
+- **Due dates**: `YYYY-MM-DD HH:MM` in America/New_York, or `YYYY-MM-DD` for 23:59.
+- After `--apply` each course is read back; anything that still differs is
+  listed and the exit code is 1.
 
 ## Test data for a sandbox course
 
