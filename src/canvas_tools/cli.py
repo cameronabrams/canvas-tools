@@ -18,7 +18,7 @@ TOKEN_STEPS = """\
 To create a token:
   1. Open {url}
   2. Under "Approved Integrations", click "+ New Access Token".
-  3. Purpose: something you will recognise later, e.g. "canvas-tools on {host}".
+  3. Purpose: something you will recognize later, e.g. "canvas-tools on {host}".
      Expires: set a date (end of term is sensible); you can make a new one then.
   4. Click "Generate Token" and copy it. Canvas shows it only once.
 """

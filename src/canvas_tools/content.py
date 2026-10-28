@@ -154,7 +154,7 @@ def load_manifest(path, need_files=True):
 
 
 def course_spec(manifest, course):
-    """The manifest for one course: {{vars}} filled in, items normalised."""
+    """The manifest for one course: {{vars}} filled in, items normalized."""
     v = course["vars"]
     spec = {k: _subst_all(manifest.get(k), v, f"course {course['id']}")
             for k in ("syllabus", "front_page", "assignment_groups", "pages", "modules", "page_files_folder")}

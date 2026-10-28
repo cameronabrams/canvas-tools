@@ -91,7 +91,7 @@ Sources:
   - **Gotcha:** with a scoped token, `include[]` and `includes` parameters are **ignored** unless the admin enabled "Allow Include Parameters" on the key.
   - Removing scopes from a key invalidates all existing tokens issued from it.
   - A token can request about 110 scopes at most, because of the 8000-character header limit.
-- **Recognising an expired or deleted token:** the API returns 401 with a `WWW-Authenticate` header. A 401 without that header means a permissions problem.
+- **Recognizing an expired or deleted token:** the API returns 401 with a `WWW-Authenticate` header. A 401 without that header means a permissions problem.
   - With a single token used across multiple domains, a 401 with `WWW-Authenticate` can also mean the token was issued on a different Canvas domain.
 - **LTI Advantage** (NRPS, AGS) uses the client_credentials grant with JWT signing. It is out of scope for instructor scripts.
 
@@ -117,7 +117,7 @@ Source: <https://developerdocs.instructure.com/services/canvas/basics/file.pagin
 - **Link URLs are opaque.** They are absolute URLs with every needed parameter, which may include bookmark-style page tokens.
   - Use them exactly as given. Do not construct `page=N` yourself or parse the tokens.
   - Exception: an `access_token` query parameter is *not* carried into the links. Header auth avoids this problem.
-- Parse the `Link` header name **case-insensitively**, because its capitalisation is not guaranteed.
+- Parse the `Link` header name **case-insensitively**, because its capitalization is not guaranteed.
 - **Compound documents**, for example from the Grade Change Log, paginate only the `meta.primaryCollection`. Secondary collections are neither complete nor ordered. Source: <https://developerdocs.instructure.com/services/canvas/basics/file.compound_documents.md>
 - **GraphQL** uses Relay cursor pagination (`first`/`after`, `pageInfo{endCursor hasNextPage}`) instead of Link headers.
 
@@ -191,7 +191,7 @@ Sources:
 **Assignments:**
 - `GET /api/v1/courses/:course_id/assignments`
   - Params: `include[]=submission,all_dates,overrides,assignment_visibility,…`, `search_term`, `bucket=past|overdue|undated|ungraded|unsubmitted|upcoming|future`, `assignment_ids[]`, `order_by=position|name|due_at`, `new_quizzes=true`.
-  - `override_assignment_dates` defaults to true, which means dates are personalised to the caller. Set it to false to get the base dates.
+  - `override_assignment_dates` defaults to true, which means dates are personalized to the caller. Set it to false to get the base dates.
 - `GET /api/v1/courses/:course_id/assignment_groups/:assignment_group_id/assignments`
 - `GET|PUT|DELETE /api/v1/courses/:course_id/assignments/:id`
 - `POST /api/v1/courses/:course_id/assignments`. Parameters are nested under `assignment[...]`:
@@ -645,7 +645,7 @@ All write tools should default to **dry-run**, print a diff of intended changes,
 - Poll the Progress object for every bulk or asynchronous endpoint. An HTTP 200 only means the job was queued.
 - File uploads take three steps: copy `upload_params` unchanged, put `file` last, send no token to the upload host, and confirm the `Location`.
 - New Quizzes lives under `/api/quiz/v1`, is keyed by the assignment ID, can't create banks or stimuli through the API, and isn't available in test environments.
-- `assignments` returns dates personalised to the caller unless you pass `override_assignment_dates=false`. Use `include[]=all_dates` to see every override.
+- `assignments` returns dates personalized to the caller unless you pass `override_assignment_dates=false`. Use `include[]=all_dates` to see every override.
 - Letter-grade `posted_grade` maps to the **top** of the letter's range. Use points or percentages for precision.
 - Percent-encode SIS IDs.
 - `base_url` for canvasapi has no `/api/v1`.

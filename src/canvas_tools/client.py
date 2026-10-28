@@ -1,7 +1,7 @@
 """A small Canvas REST client: bearer auth, Link-header pagination, backoff.
 
 Standard library only. See docs/canvas-api-notes.md, sections 1-3, for the
-behaviour this follows.
+behavior this follows.
 """
 
 import json
