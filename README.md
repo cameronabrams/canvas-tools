@@ -108,6 +108,23 @@ The events go to Canvas as the course's *timetable*: running it again with
 corrected dates or rooms replaces the previous timetable events instead of
 adding a second set.
 
+## Looking at a course
+
+```bash
+canvas-tools course show 18861           # read only
+canvas-tools course show 18861 --json    # the same, as JSON: diff it before and after a push
+```
+
+This shows the course's state, home view, dates, grading scheme and
+group-weighting, and its settings that students notice: announcements on the
+home page, past/future restrictions, final grades, the default due time. It
+lists navigation tabs with who sees each one, sections, and enrollment
+counts by role and state. Teachers, TAs and designers are listed by name;
+students are only counted. Then come the modules and their items, pages,
+assignment groups and weights, assignments, file counts per folder, and the
+syllabus as plain text. It sends GET requests only and prints no URLs, so no
+signed file links.
+
 ## Course content from a manifest
 
 ```bash

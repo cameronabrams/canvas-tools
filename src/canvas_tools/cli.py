@@ -2,6 +2,7 @@
 
 import argparse
 import getpass
+import json
 import socket
 import sys
 import webbrowser
@@ -11,7 +12,7 @@ from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 from .sandbox import SandboxError, clean, seed
-from . import content, grades, timetable
+from . import content, course, grades, timetable
 
 TOKEN_STEPS = """\
 To create a token:
@@ -155,6 +156,15 @@ def cmd_courses(args):
     return 0
 
 
+def cmd_course_show(args):
+    state = course.fetch(_canvas(args), args.course)
+    if args.json:
+        print(json.dumps(state, indent=2))
+    else:
+        course.show(state)
+    return 0
+
+
 def cmd_export_gradebook(args):
     canvas = _canvas(args)
     print(f"Fetching gradebook for course {args.course} from {canvas.base_url}...", file=sys.stderr)
@@ -246,6 +256,14 @@ def build_parser():
     courses = sub.add_parser("courses", help="list your courses and their IDs")
     courses.add_argument("--all", action="store_true", help="include courses you are not teaching")
     courses.set_defaults(func=cmd_courses)
+
+    cs = sub.add_parser("course", help="read-only views of one course")
+    cs_sub = cs.add_subparsers(dest="course_command", required=True)
+    show = cs_sub.add_parser("show", help="settings, navigation, people counts, modules, pages, "
+                                          "assignments, files and syllabus text")
+    show.add_argument("course", help="course ID")
+    show.add_argument("--json", action="store_true", help="print JSON, e.g. to diff before and after a push")
+    show.set_defaults(func=cmd_course_show)
 
     export = sub.add_parser("export", help="read-only exports")
     export_sub = export.add_subparsers(dest="export_command", required=True)
