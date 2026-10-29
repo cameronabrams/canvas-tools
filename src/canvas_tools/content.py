@@ -32,6 +32,7 @@ TZ = ZoneInfo("America/New_York")
 SUBMISSION_TYPES = ("on_paper", "none", "external_tool")   # external_tool: linked by hand
 ITEM_KEYS = ("page", "assignment", "url", "header", "file")   # "file" last: pages have a file too
 PAGE_FILES = "page files"                    # default folder for images in pages
+GROUP_RULES = ("drop_lowest", "drop_highest")
 LOCKED = {"locked": True, "hidden": False}  # unpublished: students cannot open it
 LINK_ONLY = {"locked": False, "hidden": True}
 _IMG = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2""", re.IGNORECASE)
@@ -108,8 +109,19 @@ def load_manifest(path, need_files=True):
             raise ContentError(f"{path}: pages need a title and a file")
         need(p["file"], f'page "{p["title"]}"')
         titles[p["title"]] = p["file"]
+    syl = m.get("syllabus")
+    if isinstance(syl, dict):
+        if not syl.get("file"):
+            raise ContentError(f"{path}: syllabus needs a file")
+        m["syllabus"], m["syllabus_keep_existing"] = syl["file"], bool(syl.get("keep_existing"))
     if m.get("syllabus"):
         need(m["syllabus"], "syllabus")
+    if not isinstance(m.get("group_weights", False), bool):
+        raise ContentError(f"{path}: group_weights must be true or false")
+    for g in m.get("assignment_groups") or []:
+        for k in GROUP_RULES:
+            if k in g and not (isinstance(g[k], int) and not isinstance(g[k], bool) and g[k] >= 0):
+                raise ContentError(f'{path}: group "{g.get("name")}": {k} must be a whole number')
     names = set()
     for mod in m.get("modules") or []:
         if not mod.get("name"):
@@ -157,7 +169,8 @@ def course_spec(manifest, course):
     """The manifest for one course: {{vars}} filled in, items normalized."""
     v = course["vars"]
     spec = {k: _subst_all(manifest.get(k), v, f"course {course['id']}")
-            for k in ("syllabus", "front_page", "assignment_groups", "pages", "modules", "page_files_folder")}
+            for k in ("syllabus", "syllabus_keep_existing", "group_weights", "front_page", "assignment_groups",
+                      "pages", "modules", "page_files_folder")}
     spec["id"], spec["vars"], spec["_dir"] = course["id"], v, manifest["_dir"]
     for mod in spec["modules"] or []:
         for item in mod.get("items") or []:
@@ -290,13 +303,21 @@ class Walk:
     def push_syllabus(self):
         if not self.spec["syllabus"]:
             return
-        body = _stamp(_html(self.spec, self.spec["syllabus"]))
-        current = self.c.get(self.course, {"include[]": ["syllabus_body"]}).get("syllabus_body")
-        if _html_same(current, body):
-            self.act("same", "syllabus", self.spec["syllabus"])
-        else:
-            self.act("update", "syllabus", self.spec["syllabus"],
-                     do=lambda: self.c.put(self.course, {"course[syllabus_body]": body}))
+        name = self.spec["syllabus"]
+        body = _stamp(_html(self.spec, name))
+        current = self.c.get(self.course, {"include[]": ["syllabus_body"]}).get("syllabus_body") or ""
+        if self.spec["syllabus_keep_existing"]:
+            # Ours goes on top and ends at its stamp; what follows (Drexel's
+            # policy links, say) is someone else's and is sent back unchanged.
+            mark = _STAMP.search(current)
+            ours, rest = (current[:mark.end()], current[mark.end():]) if mark else ("", current)
+            name += " (above the existing content, which is kept)" if rest.strip() else ""
+            if mark and _html_same(ours, body):
+                return self.act("same", "syllabus", name)
+            body += rest
+        elif _html_same(current, body):
+            return self.act("same", "syllabus", name)
+        self.act("update", "syllabus", name, do=lambda: self.c.put(self.course, {"course[syllabus_body]": body}))
 
     # files ---------------------------------------------------------------------
 
@@ -373,17 +394,49 @@ class Walk:
         self.groups = {g["name"]: g for g in self.c.get_all(f"{self.course}/assignment_groups")}
         for g in self.spec["assignment_groups"] or []:
             name, weight = g["name"], g.get("weight")
+            rules = {k: g[k] for k in GROUP_RULES if k in g}
             cur = self.groups.get(name)
             if cur is None:
-                data = {"name": name, "group_weight": weight}
-                self.groups[name] = self.act("create", "group", name, do=lambda: self.c.post(
-                    f"{self.course}/assignment_groups", data))
-            elif weight is not None and float(cur.get("group_weight") or 0) != float(weight):
-                self.act("update", "group", f"{name} (weight {cur.get('group_weight')} -> {weight})",
-                         do=lambda: self.c.put(f"{self.course}/assignment_groups/{cur['id']}",
-                                               {"group_weight": weight}))
+                data = dict({"name": name, "group_weight": weight}, **_rules_data(rules))
+                note = ", ".join(f"{k} {v}" for k, v in rules.items())
+                self.groups[name] = self.act("create", "group", name + (f" ({note})" if note else ""),
+                                             do=lambda data=data: self.c.post(f"{self.course}/assignment_groups", data))
+                continue
+            changes, data = [], {}
+            if weight is not None and float(cur.get("group_weight") or 0) != float(weight):
+                changes.append(f"weight {cur.get('group_weight')} -> {weight}")
+                data["group_weight"] = weight
+            have = cur.get("rules") or {}
+            moved = {k: v for k, v in rules.items() if int(have.get(k) or 0) != v}
+            if moved:
+                changes += [f"{k} {have.get(k) or 0} -> {v}" for k, v in moved.items()]
+                # Canvas replaces the whole rule set, so send back the ones we don't manage.
+                data.update(_rules_data(dict(have, **rules)))
+            if changes:
+                self.act("update", "group", f"{name} ({', '.join(changes)})",
+                         do=lambda cur=cur, data=data: self.c.put(f"{self.course}/assignment_groups/{cur['id']}", data))
             else:
                 self.act("same", "group", name)
+        self.push_weighting()
+
+    def push_weighting(self):
+        want = self.spec["group_weights"]
+        if want is None:
+            return
+        have = bool(self.c.get(self.course).get("apply_assignment_group_weights"))
+        label = f"weight final grade by group: {'on' if want else 'off'}"
+        if have == want:
+            self.act("same", "course", label)
+        else:
+            self.act("update", "course", label, do=lambda: self.c.put(
+                self.course, {"course[apply_assignment_group_weights]": want}))
+        if want:
+            weights = {n: float(g.get("group_weight") or 0) for n, g in self.groups.items() if g}
+            weights.update({g["name"]: float(g["weight"]) for g in self.spec["assignment_groups"] or []
+                            if g.get("weight") is not None})
+            total = sum(weights.values())
+            if abs(total - 100) > 1e-6:
+                self.say(f"  note: the course's group weights add up to {total:g}%, not 100%")
 
     def push_assignment(self, item, existing):
         name = item["assignment"]
@@ -685,6 +738,13 @@ def _points_elsewhere(item, typ, target):
     if typ in ("File", "Assignment"):
         return item.get("content_id") != target.get("id")
     return False
+
+
+def _rules_data(rules):
+    data = {f"rules[{k}]": v for k, v in rules.items() if k != "never_drop"}
+    if rules.get("never_drop"):
+        data["rules[never_drop][]"] = list(rules["never_drop"])
+    return data
 
 
 def _assignment_same(key, cur, value):

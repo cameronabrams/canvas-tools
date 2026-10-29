@@ -31,7 +31,8 @@ class FakeContentCourse:
     def __init__(self):
         self.base_url = None            # set once the server is running
         self.ids = itertools.count(100)
-        self.course = {"id": 42, "course_code": "SBX", "syllabus_body": None, "default_view": "modules"}
+        self.course = {"id": 42, "course_code": "SBX", "syllabus_body": None, "default_view": "modules",
+                       "apply_assignment_group_weights": False}
         self.pages, self.groups, self.assignments, self.modules = {}, {}, {}, {}
         self.folders = {"": next(self.ids)}  # path -> id
         self.files, self.blobs, self.pending = {}, {}, {}
@@ -66,6 +67,8 @@ class FakeContentCourse:
                 for k in ("syllabus_body", "default_view"):
                     if f"course[{k}]" in f:
                         self.course[k] = sanitize(f[f"course[{k}]"])
+                if "course[apply_assignment_group_weights]" in f:
+                    self.course["apply_assignment_group_weights"] = _bool(f["course[apply_assignment_group_weights]"])
             return self.course
         if rest == "pages":
             if method == "POST":
@@ -97,7 +100,9 @@ class FakeContentCourse:
             return p
         if rest == "assignment_groups":
             if method == "POST":
-                g = {"id": next(self.ids), "name": f["name"], "group_weight": float(f.get("group_weight") or 0)}
+                g = {"id": next(self.ids), "name": f["name"], "group_weight": float(f.get("group_weight") or 0),
+                     "rules": {}}
+                self._set_rules(g, form)
                 self.groups[g["id"]] = g
                 return g
             return list(self.groups.values())
@@ -107,7 +112,9 @@ class FakeContentCourse:
                 for a in [a for a in self.assignments.values() if a.get("assignment_group_id") == g["id"]]:
                     del self.assignments[a["id"]]      # Canvas deletes a group's assignments with it
                 return self.groups.pop(g["id"])
-            g["group_weight"] = float(f["group_weight"])
+            if "group_weight" in f:
+                g["group_weight"] = float(f["group_weight"])
+            self._set_rules(g, form)
             return g
         if rest == "assignments":
             if method == "POST":
@@ -200,6 +207,14 @@ class FakeContentCourse:
              "content-type": pre["content_type"], "locked": False, "hidden": False}
         self.files[x["id"]], self.blobs[x["id"]] = x, data
         return Raw(201, [("Location", f"{self.base_url}/api/v1/files/{x['id']}")])
+
+    def _set_rules(self, g, form):
+        """Like Canvas: any rules[...] in a request replace the group's whole rule set."""
+        if not any(k.startswith("rules[") for k in form):
+            return
+        g["rules"] = {k[6:-1]: int(v[0]) for k, v in form.items() if k.startswith("rules[") and not k.endswith("[]")}
+        if "rules[never_drop][]" in form:
+            g["rules"]["never_drop"] = [int(x) for x in form["rules[never_drop][]"]]
 
     def _set_assignment(self, a, f):
         for k, conv in (("name", str), ("points_possible", float), ("due_at", str),

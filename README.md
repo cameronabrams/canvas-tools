@@ -142,9 +142,10 @@ error before anything is sent).
 ```json
 {
   "courses": [{"id": 18861, "vars": {"quiz_due": "2027-01-05 15:50"}}, 20240],
-  "syllabus": "syllabus.html",
+  "syllabus": {"file": "syllabus.html", "keep_existing": true},
   "front_page": "Start here",
-  "assignment_groups": [{"name": "Lecture quizzes", "weight": 20}],
+  "group_weights": true,
+  "assignment_groups": [{"name": "Lecture quizzes", "weight": 20, "drop_lowest": 2}],
   "pages": [{"title": "Start here", "file": "pages/start.html"}],
   "modules": [
     {"name": "Week 1", "items": [
@@ -181,6 +182,15 @@ error before anything is sent).
   means it is not listed in Files but shows in the page once the page is
   published.
 - **Due dates**: `YYYY-MM-DD HH:MM` in America/New_York, or `YYYY-MM-DD` for 23:59.
+- **Syllabus**: `"syllabus": "file.html"` replaces the whole syllabus. With
+  `{"file": "file.html", "keep_existing": true}` your HTML goes above what is
+  already there (Drexel's policy links, say), which is left untouched. A
+  re-push replaces only your part, which ends at its stamp.
+- **Grading**: `group_weights` turns "weight final grade based on assignment
+  groups" on or off; leave it out to leave the setting alone. Groups take
+  `weight`, `drop_lowest` and `drop_highest`. Push keeps any "never drop"
+  assignments set in Canvas. With weighting on, push notes when the course's
+  group weights don't add up to 100%.
 - **Submission**: `none` (the default), `on_paper`, or `external_tool` for an
   assignment you link to a tool such as Gradescope by hand. Push creates an
   `external_tool` assignment with no submission type and leaves the linking

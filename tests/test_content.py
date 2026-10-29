@@ -297,3 +297,54 @@ def test_external_tool_assignment_is_created_for_linking_by_hand(run, site):
     a["submission_types"] = ["external_tool"]
     code, out = run(course, "content", "push", str(site))
     assert "link it by hand" not in out.out and "same     assignment    Lecture Quiz 1" in out.out
+
+
+def test_syllabus_can_keep_what_is_already_there(run, site):
+    m = json.loads(site.read_text())
+    m["syllabus"] = {"file": "syllabus.html", "keep_existing": True}
+    site.write_text(json.dumps(m))
+    course = FakeContentCourse()
+    drexel = '<h3>Academic Policies</h3><ul><li><a href="https://drexel.edu/x">Integrity</a></li></ul>'
+    course.course["syllabus_body"] = drexel
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert "syllabus.html (above the existing content, which is kept)" in out.out
+    body = course.course["syllabus_body"]
+    assert body.startswith("<p>Syllabus</p>") and body.endswith(drexel)
+    (site.parent / "syllabus.html").write_text("<p>Syllabus v2</p>")
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    body = course.course["syllabus_body"]
+    assert "v2" in body and body.count("Syllabus") == 1 and body.endswith(drexel)   # replaced, not stacked
+    code, out = run(course, "content", "push", str(site))
+    assert "same     syllabus" in out.out
+
+
+def test_group_drop_rules_and_weighting(run, site):
+    m = json.loads(site.read_text())
+    m["group_weights"] = True
+    m["assignment_groups"] = [{"name": "Quizzes", "weight": 20, "drop_lowest": 2}]
+    site.write_text(json.dumps(m))
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    (g,) = course.groups.values()
+    assert g["rules"] == {"drop_lowest": 2} and course.course["apply_assignment_group_weights"] is True
+    assert "note: the course's group weights add up to 20%, not 100%" in out.out
+    g["rules"]["never_drop"] = [7]                       # set by hand in Canvas
+    m["assignment_groups"][0]["drop_lowest"] = 1
+    site.write_text(json.dumps(m))
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert "update   group         Quizzes (drop_lowest 2 -> 1)" in out.out
+    assert g["rules"] == {"drop_lowest": 1, "never_drop": [7]}
+    code, out = run(course, "content", "push", str(site))
+    assert "same     group         Quizzes" in out.out and "same     course        weight final grade by group: on" in out.out
+
+
+def test_bad_drop_rule_is_a_manifest_error(site):
+    m = json.loads(site.read_text())
+    m["assignment_groups"][0]["drop_lowest"] = "two"
+    site.write_text(json.dumps(m))
+    with pytest.raises(content.ContentError, match="drop_lowest must be a whole number"):
+        content.load_manifest(str(site))
