@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 from .client import CanvasError
 
 TZ = ZoneInfo("America/New_York")
-SUBMISSION_TYPES = ("on_paper", "none")
+SUBMISSION_TYPES = ("on_paper", "none", "external_tool")   # external_tool: linked by hand
 ITEM_KEYS = ("page", "assignment", "url", "header", "file")   # "file" last: pages have a file too
 PAGE_FILES = "page files"                    # default folder for images in pages
 LOCKED = {"locked": True, "hidden": False}  # unpublished: students cannot open it
@@ -387,7 +387,19 @@ class Walk:
 
     def push_assignment(self, item, existing):
         name = item["assignment"]
-        want = {"assignment[submission_types][]": [item.get("submission", "none")]}
+        sub = item.get("submission", "none")
+        cur = existing.get(name)
+        linked = cur is not None and "external_tool" in (cur.get("submission_types") or [])
+        want = {}
+        # An external tool link (Gradescope, say) is made by hand in the tool's
+        # picker; the API can't make one, and resetting the type would break it.
+        if sub == "external_tool" or linked:
+            if sub != "external_tool":
+                self.act("keep", "assignment", f'{name} (linked to an external tool; manifest says "{sub}")')
+            elif cur is not None and not linked:
+                self.act("keep", "assignment", f"{name} (not linked to its tool yet: link it by hand)")
+        else:
+            want["assignment[submission_types][]"] = [sub]
         if "points" in item:
             want["assignment[points_possible]"] = item["points"]
         due = parse_due(item.get("due"))
@@ -404,10 +416,12 @@ class Walk:
         if item.get("description_file"):
             want["assignment[description]"] = _stamp(_html(self.spec, item["description_file"]))
 
-        cur = existing.get(name)
         if cur is None:
             data = dict(want, **{"assignment[name]": name, "assignment[published]": False})
-            return self.act("create", "assignment", name, "unpublished",
+            if sub == "external_tool":
+                data["assignment[submission_types][]"] = ["none"]
+            return self.act("create", "assignment", name,
+                            "unpublished" + ("; then link it to its tool by hand" if sub == "external_tool" else ""),
                             lambda: self.c.post(f"{self.course}/assignments", data))
         changed = {k: v for k, v in want.items() if not _assignment_same(k, cur, v)}
         state = _pub(cur.get("published"))

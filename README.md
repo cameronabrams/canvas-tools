@@ -181,6 +181,12 @@ error before anything is sent).
   means it is not listed in Files but shows in the page once the page is
   published.
 - **Due dates**: `YYYY-MM-DD HH:MM` in America/New_York, or `YYYY-MM-DD` for 23:59.
+- **Submission**: `none` (the default), `on_paper`, or `external_tool` for an
+  assignment you link to a tool such as Gradescope by hand. Push creates an
+  `external_tool` assignment with no submission type and leaves the linking
+  to you; the link is made in the tool's picker, which the API can't do.
+  Push never changes the submission type of an assignment already linked to
+  a tool, whatever the manifest says, so a re-run can't break the link.
 - **Clean** deletes the manifest's pages, files (and page images), module
   items, assignments and assignment groups. It keeps a module or group that
   still holds things not in the manifest, and any assignment with submissions

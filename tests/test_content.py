@@ -269,3 +269,31 @@ def test_clean_works_after_local_files_are_gone(run, site):
     code, out = run(course, "content", "clean", str(site), "--apply")
     assert code == 0, out
     assert course.files == {} and course.pages == {}
+
+
+def test_push_never_unlinks_an_external_tool(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    (a,) = course.assignments.values()
+    a["submission_types"] = ["external_tool"]            # linked to Gradescope by hand
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert 'keep     assignment    Lecture Quiz 1 (linked to an external tool; manifest says "on_paper")' in out.out
+    assert a["submission_types"] == ["external_tool"]
+
+
+def test_external_tool_assignment_is_created_for_linking_by_hand(run, site):
+    m = json.loads(site.read_text())
+    m["modules"][1]["items"][-1]["submission"] = "external_tool"
+    site.write_text(json.dumps(m))
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert "Lecture Quiz 1  [unpublished; then link it to its tool by hand]" in out.out
+    (a,) = course.assignments.values()
+    assert a["submission_types"] == ["none"]
+    code, out = run(course, "content", "push", str(site))
+    assert "keep     assignment    Lecture Quiz 1 (not linked to its tool yet: link it by hand)" in out.out
+    a["submission_types"] = ["external_tool"]
+    code, out = run(course, "content", "push", str(site))
+    assert "link it by hand" not in out.out and "same     assignment    Lecture Quiz 1" in out.out
