@@ -364,3 +364,79 @@ def test_drop_rule_bigger_than_the_group_is_held_back(run, site):
     assert "keep     rules         Quizzes (drop_lowest 0 -> 2 held back: the group has 1 assignment(s)" in out.out
     (g,) = course.groups.values()
     assert g["rules"] == {} and len(course.assignments) == 1
+
+
+def _gradebook_only(site, **extra):
+    """The site's quiz moved out of Week 1 into top-level assignments."""
+    m = json.loads(site.read_text())
+    quiz = m["modules"][1]["items"].pop()
+    m["assignments"] = [dict(quiz, **extra)]
+    site.write_text(json.dumps(m))
+
+
+def test_moving_an_assignment_to_top_level_keeps_it(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    (a,) = course.assignments.values()
+    assert a["due_at"]
+    _gradebook_only(site, due=None)
+    code, out = run(course, "content", "push", str(site))
+    assert 'remove     Assignment  Lecture Quiz 1 from module "Week 1" (assignment kept)' in out.out
+    assert "update   assignment    Lecture Quiz 1 (due_at)" in out.out
+    assert "left alone" not in out.out
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out                                      # and the read-back found nothing left
+    assert list(course.assignments.values()) == [a] and a["due_at"] is None
+    week1 = next(mod for mod in course.modules.values() if mod["name"] == "Week 1")
+    assert "Assignment" not in [i["type"] for i in week1["items"]]
+    code, out = run(course, "content", "push", str(site))
+    assert "remove" not in out.out and "same     assignment    Lecture Quiz 1" in out.out
+
+
+def test_no_due_key_leaves_a_due_date_alone(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    (a,) = course.assignments.values()
+    due = a["due_at"]
+    m = json.loads(site.read_text())
+    del m["modules"][1]["items"][-1]["due"]
+    site.write_text(json.dumps(m))
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert a["due_at"] == due
+
+
+def test_top_level_assignments_publish_and_clean(run, site):
+    _gradebook_only(site)
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    (a,) = course.assignments.values()
+    assert not a["published"] and not any(i["type"] == "Assignment" for mod in course.modules.values()
+                                          for i in mod["items"])
+    run(course, "content", "publish", str(site), "--apply")
+    assert a["published"]
+    code, out = run(course, "content", "clean", str(site), "--apply")
+    assert code == 0, out
+    assert not course.assignments
+
+
+def test_assignment_in_a_module_and_at_top_level_is_an_error(site):
+    m = json.loads(site.read_text())
+    m["assignments"] = [{"assignment": "Lecture Quiz 1"}]
+    site.write_text(json.dumps(m))
+    with pytest.raises(content.ContentError, match="also a module item"):
+        content.load_manifest(str(site))
+
+
+def test_clean_removes_an_empty_module_named_alone(run, site, tmp_path):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    week0 = next(mod for mod in course.modules.values() if mod["name"] == "Week 0")
+    week0["items"].clear()                               # its only item went elsewhere
+    mini = tmp_path / "empty.json"
+    mini.write_text(json.dumps({"courses": [42], "modules": [{"name": "Week 0"}, {"name": "Week 1"}]}))
+    code, out = run(course, "content", "clean", str(mini), "--apply")
+    assert "delete   module        Week 0" in out.out
+    assert "keep     module        Week 1 (holds" in out.out
+    assert [mod["name"] for mod in course.modules.values()] == ["Week 1"]

@@ -103,7 +103,13 @@ def load_manifest(path, need_files=True):
         if need_files and not os.path.isfile(os.path.join(base, rel)):
             raise ContentError(f"{where}: no such file {rel} (paths are relative to the manifest)")
 
-    titles = {}
+    def check_assignment(item, where):
+        if item.get("submission", "none") not in SUBMISSION_TYPES:
+            raise ContentError(f"{where}: submission must be one of {', '.join(SUBMISSION_TYPES)}")
+        if item.get("description_file"):
+            need(item["description_file"], where)
+
+    titles, in_modules = {}, set()
     for p in m.get("pages") or []:
         if "title" not in p or "file" not in p:
             raise ContentError(f"{path}: pages need a title and a file")
@@ -141,12 +147,18 @@ def load_manifest(path, need_files=True):
             elif kind == "file":
                 need(item["file"], where)
             elif kind == "assignment":
-                if item.get("submission", "none") not in SUBMISSION_TYPES:
-                    raise ContentError(f"{where}: submission must be one of {', '.join(SUBMISSION_TYPES)}")
-                if item.get("description_file"):
-                    need(item["description_file"], where)
+                check_assignment(item, where)
             elif kind == "url" and not item.get("title"):
                 raise ContentError(f"{where}: a url item needs a title")
+            if kind == "assignment":
+                in_modules.add(item["assignment"])
+    for i, a in enumerate(m.get("assignments") or [], 1):
+        where = f"assignments, item {i}"
+        if not isinstance(a, dict) or not a.get("assignment"):
+            raise ContentError(f'{where}: needs "assignment" (its name)')
+        check_assignment(a, where)
+        if a["assignment"] in in_modules:
+            raise ContentError(f'{where}: "{a["assignment"]}" is also a module item; list it in one place')
     images = {}
     for rel in set(titles.values()):
         if not os.path.isfile(os.path.join(base, rel)):
@@ -170,7 +182,7 @@ def course_spec(manifest, course):
     v = course["vars"]
     spec = {k: _subst_all(manifest.get(k), v, f"course {course['id']}")
             for k in ("syllabus", "syllabus_keep_existing", "group_weights", "front_page", "assignment_groups",
-                      "pages", "modules", "page_files_folder")}
+                      "assignments", "pages", "modules", "page_files_folder")}
     spec["id"], spec["vars"], spec["_dir"] = course["id"], v, manifest["_dir"]
     for mod in spec["modules"] or []:
         for item in mod.get("items") or []:
@@ -182,6 +194,8 @@ def course_spec(manifest, course):
                 item["folder"] = (item.get("folder") or "").strip("/")
             else:
                 item["title"] = item.get("title") or item[kind]
+    for a in spec["assignments"] or []:
+        a["_type"], a["title"] = "Assignment", a["assignment"]
     return spec
 
 
@@ -251,6 +265,7 @@ class Walk:
         self.pending = []           # steps that would change something
         self._folders = {}          # folder path -> {file name: file}
         self._pushed = {}           # local path -> file, once handled in this pass
+        self._unlinked = set()      # module item ids push takes out (assignment kept)
 
     def act(self, verb, kind, title, state="", do=None):
         note = f"  [{state}]" if state else ""
@@ -411,11 +426,7 @@ class Walk:
         """Drop rules, set once the assignments are in: Canvas refuses a rule
         that drops more than the group holds (HTTP 400), so one is held back
         until the group is big enough."""
-        mine = {}
-        for mod in self.spec["modules"] or []:
-            for item in mod.get("items") or []:
-                if item["_type"] == "Assignment":
-                    mine[item["assignment"]] = item.get("group")
+        mine = {item["assignment"]: item.get("group") for item in self.assignment_items()}
         for g in self.spec["assignment_groups"] or []:
             rules = {k: g[k] for k in GROUP_RULES if k in g}
             if not rules:
@@ -476,9 +487,10 @@ class Walk:
             want["assignment[submission_types][]"] = [sub]
         if "points" in item:
             want["assignment[points_possible]"] = item["points"]
-        due = parse_due(item.get("due"))
-        if due:
-            want["assignment[due_at]"] = due.isoformat()
+        if "due" in item and item["due"] is None:      # "due": null clears it; no "due" leaves it
+            want["assignment[due_at]"] = ""
+        elif item.get("due"):
+            want["assignment[due_at]"] = parse_due(item["due"]).isoformat()
         if item.get("group"):
             group = self.groups.get(item["group"])
             if group is None:
@@ -489,6 +501,8 @@ class Walk:
             want["assignment[assignment_group_id]"] = group["id"]
         if item.get("description_file"):
             want["assignment[description]"] = _stamp(_html(self.spec, item["description_file"]))
+        elif item.get("description"):
+            want["assignment[description]"] = _stamp(item["description"])
 
         if cur is None:
             data = dict(want, **{"assignment[name]": name, "assignment[published]": False})
@@ -521,7 +535,8 @@ class Walk:
             items = []
         else:
             self.act("same", "module", name, _pub(cur.get("published")))
-            items = self.c.get_all(f"{self.course}/modules/{cur['id']}/items")
+            items = [i for i in self.c.get_all(f"{self.course}/modules/{cur['id']}/items")
+                     if i["id"] not in self._unlinked]
         for pos, item in enumerate(mod.get("items") or [], 1):
             items = self.push_item(cur, item, pos, items, content)
         wanted = {(i["_type"], i["title"]) for i in mod.get("items") or []}
@@ -590,10 +605,35 @@ class Walk:
                     if a:
                         existing[item["assignment"]] = a
                         content[("Assignment", item["title"])] = a
+        for item in self.spec["assignments"] or []:
+            a = self.push_assignment(item, existing)
+            if a:
+                existing[item["assignment"]] = a
         self.push_group_rules(existing)
         modules = {m["name"]: m for m in self.c.get_all(f"{self.course}/modules")}
+        self.unlink_gradebook_only(modules, existing)
         for mod in self.spec["modules"] or []:
             self.push_module(mod, modules, content)
+
+    def assignment_items(self):
+        """Every assignment in the manifest: module items, then top-level ones."""
+        for mod in self.spec["modules"] or []:
+            yield from (i for i in mod.get("items") or [] if i["_type"] == "Assignment")
+        yield from self.spec["assignments"] or []
+
+    def unlink_gradebook_only(self, modules, existing):
+        """Take top-level assignments out of any module. Only the module item
+        goes; the assignment and its grades stay."""
+        ids = {existing[a["assignment"]]["id"] for a in self.spec["assignments"] or [] if a["assignment"] in existing}
+        if not ids:
+            return
+        for m in sorted(modules.values(), key=lambda m: m.get("position") or 0):
+            base = f"{self.course}/modules/{m['id']}/items"
+            for it in self.c.get_all(base):
+                if it["type"] == "Assignment" and it.get("content_id") in ids:
+                    self._unlinked.add(it["id"])
+                    self.act("remove", "  Assignment", f'{it["title"]} from module "{m["name"]}" (assignment kept)',
+                             do=lambda it=it, base=base: self.c.delete(f"{base}/{it['id']}"))
 
     def publish(self, only_modules=None):
         """Make the manifest's content visible; with only_modules, just those modules."""
@@ -634,6 +674,10 @@ class Walk:
                 if it["type"] in ("ExternalUrl", "SubHeader") and (it["type"], it["title"]) in wanted:
                     self._publish(f"  {it['type']}", it["title"], it.get("published"), lambda it=it: self.c.put(
                         f"{base}/{it['id']}", {"module_item[published]": True}))
+        for item in self.spec["assignments"] or [] if not only_modules else []:
+            a = assignments.get(item["assignment"]) or gone("assignment", item["assignment"])
+            self._publish("assignment", item["assignment"], a.get("published"), lambda a=a: self.c.put(
+                f"{self.course}/assignments/{a['id']}", {"assignment[published]": True}))
         front = self.spec["front_page"]
         if front and not only_modules:
             p = pages.get(front) or gone("page", front)
@@ -675,17 +719,16 @@ class Walk:
         assignments = self.c.get_all(f"{course}/assignments")
         by_name = {a["name"]: a for a in assignments}
         deleted = set()
-        for mod in self.spec["modules"] or []:
-            for item in mod.get("items") or []:
-                a = by_name.get(item.get("assignment")) if item["_type"] == "Assignment" else None
-                if a is None or a["id"] in deleted:
-                    continue
-                if a.get("has_submitted_submissions") or a.get("graded_submissions_exist"):
-                    self.act("keep", "assignment", f'{a["name"]} (has submissions or grades)')
-                    continue
-                deleted.add(a["id"])
-                self.act("delete", "assignment", a["name"], _pub(a.get("published")),
-                         lambda a=a: self.c.delete(f"{course}/assignments/{a['id']}"))
+        for item in self.assignment_items():
+            a = by_name.get(item["assignment"])
+            if a is None or a["id"] in deleted:
+                continue
+            if a.get("has_submitted_submissions") or a.get("graded_submissions_exist"):
+                self.act("keep", "assignment", f'{a["name"]} (has submissions or grades)')
+                continue
+            deleted.add(a["id"])
+            self.act("delete", "assignment", a["name"], _pub(a.get("published")),
+                     lambda a=a: self.c.delete(f"{course}/assignments/{a['id']}"))
         groups = {g["name"]: g for g in self.c.get_all(f"{course}/assignment_groups")}
         for spec_group in self.spec["assignment_groups"] or []:
             g = groups.get(spec_group["name"])
@@ -777,7 +820,7 @@ def _assignment_same(key, cur, value):
     if field == "points_possible":
         return have is not None and float(have) == float(value)
     if field == "due_at":
-        return _canvas_time(have) == datetime.fromisoformat(value)
+        return not have if value == "" else _canvas_time(have) == datetime.fromisoformat(value)
     if field == "description":
         return _html_same(have, value)
     return have == value

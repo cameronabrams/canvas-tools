@@ -74,7 +74,7 @@ class FakeCanvas:
         if is_open:
             form = {"_raw": raw, "_ctype": h.headers.get("Content-Type", "")}
         else:
-            form = urllib.parse.parse_qs(raw.decode()) if raw else {}
+            form = urllib.parse.parse_qs(raw.decode(), keep_blank_values=True) if raw else {}
         self.requests.append((parsed.path, query, h.headers.get("Authorization")))
         self.methods = getattr(self, "methods", []) + [h.command]
         if not is_open and h.headers.get("Authorization") != f"Bearer {GOOD_TOKEN}":

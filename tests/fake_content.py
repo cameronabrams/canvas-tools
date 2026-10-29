@@ -224,7 +224,9 @@ class FakeContentCourse:
                         ("assignment_group_id", int), ("description", str)):
             if f"assignment[{k}]" in f:
                 a[k] = conv(f[f"assignment[{k}]"])
-        if "assignment[due_at]" in f:   # Canvas hands times back in UTC
+        if f.get("assignment[due_at]") == "":     # an empty due_at clears it
+            a["due_at"] = None
+        elif "assignment[due_at]" in f:   # Canvas hands times back in UTC
             from datetime import datetime, timezone
             a["due_at"] = datetime.fromisoformat(a["due_at"]).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         if "assignment[submission_types][]" in f:

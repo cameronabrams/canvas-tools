@@ -147,6 +147,8 @@ error before anything is sent).
   "group_weights": true,
   "assignment_groups": [{"name": "Lecture quizzes", "weight": 20, "drop_lowest": 2}],
   "pages": [{"title": "Start here", "file": "pages/start.html"}],
+  "assignments": [{"assignment": "Midterm exam", "points": 100, "submission": "on_paper",
+                   "group": "Exams", "due": null}],
   "modules": [
     {"name": "Week 1", "items": [
       {"header": "Lecture 1"},
@@ -182,6 +184,17 @@ error before anything is sent).
   means it is not listed in Files but shows in the page once the page is
   published.
 - **Due dates**: `YYYY-MM-DD HH:MM` in America/New_York, or `YYYY-MM-DD` for 23:59.
+  `"due": null` clears a due date; leaving `due` out leaves Canvas's date alone.
+- **Gradebook-only assignments**: top-level `assignments` take the same fields
+  as an assignment module item (`description` works too, as inline HTML) but
+  sit in no module, so students see them only under Grades. Moving an
+  assignment from a module to `assignments` makes push remove its module
+  item, from any module, and keep the assignment and its grades. An
+  assignment goes in one place or the other, not both.
+- **Empty modules**: push never deletes a module. To remove one, run `clean`
+  with a manifest that names just that module, e.g.
+  `{"courses": [18861], "modules": [{"name": "Week 6"}]}`; it is deleted only
+  if it is empty.
 - **Syllabus**: `"syllabus": "file.html"` replaces the whole syllabus. With
   `{"file": "file.html", "keep_existing": true}` your HTML goes above what is
   already there (Drexel's policy links, say), which is left untouched. A
