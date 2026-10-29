@@ -189,7 +189,9 @@ error before anything is sent).
 - **Grading**: `group_weights` turns "weight final grade based on assignment
   groups" on or off; leave it out to leave the setting alone. Groups take
   `weight`, `drop_lowest` and `drop_highest`. Push keeps any "never drop"
-  assignments set in Canvas. With weighting on, push notes when the course's
+  assignments set in Canvas. Canvas refuses a rule that drops as many
+  assignments as the group holds, so push sets rules after the assignments
+  and holds one back (with a note) until the group is big enough. With weighting on, push notes when the course's
   group weights don't add up to 100%.
 - **Submission**: `none` (the default), `on_paper`, or `external_tool` for an
   assignment you link to a tool such as Gradescope by hand. Push creates an

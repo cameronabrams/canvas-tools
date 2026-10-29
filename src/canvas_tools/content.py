@@ -394,30 +394,51 @@ class Walk:
         self.groups = {g["name"]: g for g in self.c.get_all(f"{self.course}/assignment_groups")}
         for g in self.spec["assignment_groups"] or []:
             name, weight = g["name"], g.get("weight")
-            rules = {k: g[k] for k in GROUP_RULES if k in g}
             cur = self.groups.get(name)
             if cur is None:
-                data = dict({"name": name, "group_weight": weight}, **_rules_data(rules))
-                note = ", ".join(f"{k} {v}" for k, v in rules.items())
-                self.groups[name] = self.act("create", "group", name + (f" ({note})" if note else ""),
+                data = {"name": name, "group_weight": weight}
+                self.groups[name] = self.act("create", "group", name,
                                              do=lambda data=data: self.c.post(f"{self.course}/assignment_groups", data))
-                continue
-            changes, data = [], {}
-            if weight is not None and float(cur.get("group_weight") or 0) != float(weight):
-                changes.append(f"weight {cur.get('group_weight')} -> {weight}")
-                data["group_weight"] = weight
-            have = cur.get("rules") or {}
-            moved = {k: v for k, v in rules.items() if int(have.get(k) or 0) != v}
-            if moved:
-                changes += [f"{k} {have.get(k) or 0} -> {v}" for k, v in moved.items()]
-                # Canvas replaces the whole rule set, so send back the ones we don't manage.
-                data.update(_rules_data(dict(have, **rules)))
-            if changes:
-                self.act("update", "group", f"{name} ({', '.join(changes)})",
-                         do=lambda cur=cur, data=data: self.c.put(f"{self.course}/assignment_groups/{cur['id']}", data))
+            elif weight is not None and float(cur.get("group_weight") or 0) != float(weight):
+                self.act("update", "group", f"{name} (weight {cur.get('group_weight')} -> {weight})",
+                         do=lambda cur=cur: self.c.put(f"{self.course}/assignment_groups/{cur['id']}",
+                                                       {"group_weight": weight}))
             else:
                 self.act("same", "group", name)
         self.push_weighting()
+
+    def push_group_rules(self, existing):
+        """Drop rules, set once the assignments are in: Canvas refuses a rule
+        that drops more than the group holds (HTTP 400), so one is held back
+        until the group is big enough."""
+        mine = {}
+        for mod in self.spec["modules"] or []:
+            for item in mod.get("items") or []:
+                if item["_type"] == "Assignment":
+                    mine[item["assignment"]] = item.get("group")
+        for g in self.spec["assignment_groups"] or []:
+            rules = {k: g[k] for k in GROUP_RULES if k in g}
+            if not rules:
+                continue
+            name, cur = g["name"], self.groups.get(g["name"])
+            gid = (cur or {}).get("id")
+            members = {n for n, a in existing.items() if gid is not None and a.get("assignment_group_id") == gid
+                       and mine.get(n, name) == name}
+            members |= {n for n, group in mine.items() if group == name}
+            have = (cur or {}).get("rules") or {}
+            moved = {k: v for k, v in rules.items() if int(have.get(k) or 0) != v}
+            if not moved:
+                self.act("same", "rules", name)
+                continue
+            change = ", ".join(f"{k} {have.get(k) or 0} -> {v}" for k, v in moved.items())
+            if sum(rules.values()) >= len(members):
+                self.act("keep", "rules", f"{name} ({change} held back: the group has "
+                                          f"{len(members)} assignment(s); re-run once it has more)")
+                continue
+            # Canvas replaces the whole rule set, so send back the ones we don't manage.
+            data = _rules_data(dict(have, **rules))
+            self.act("update", "rules", f"{name} ({change})",
+                     do=lambda cur=cur, data=data: self.c.put(f"{self.course}/assignment_groups/{cur['id']}", data))
 
     def push_weighting(self):
         want = self.spec["group_weights"]
@@ -569,6 +590,7 @@ class Walk:
                     if a:
                         existing[item["assignment"]] = a
                         content[("Assignment", item["title"])] = a
+        self.push_group_rules(existing)
         modules = {m["name"]: m for m in self.c.get_all(f"{self.course}/modules")}
         for mod in self.spec["modules"] or []:
             self.push_module(mod, modules, content)

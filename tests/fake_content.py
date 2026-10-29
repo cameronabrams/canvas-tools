@@ -114,6 +114,9 @@ class FakeContentCourse:
                 return self.groups.pop(g["id"])
             if "group_weight" in f:
                 g["group_weight"] = float(f["group_weight"])
+            drops = sum(int(v[0]) for k, v in form.items() if k in ("rules[drop_lowest]", "rules[drop_highest]"))
+            if drops > sum(a.get("assignment_group_id") == g["id"] for a in self.assignments.values()):
+                raise Error(400, "Drop rules cannot be higher than the number of assignments")
             self._set_rules(g, form)
             return g
         if rest == "assignments":

@@ -324,8 +324,12 @@ def test_group_drop_rules_and_weighting(run, site):
     m = json.loads(site.read_text())
     m["group_weights"] = True
     m["assignment_groups"] = [{"name": "Quizzes", "weight": 20, "drop_lowest": 2}]
+    quiz = m["modules"][1]["items"][-1]
+    m["modules"][1]["items"] += [dict(quiz, assignment=f"Lecture Quiz {n}") for n in (2, 3)]
     site.write_text(json.dumps(m))
     course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site))                       # dry run counts the 3 to come
+    assert "update   rules         Quizzes (drop_lowest 0 -> 2)" in out.out
     code, out = run(course, "content", "push", str(site), "--apply")
     assert code == 0, out
     (g,) = course.groups.values()
@@ -336,10 +340,10 @@ def test_group_drop_rules_and_weighting(run, site):
     site.write_text(json.dumps(m))
     code, out = run(course, "content", "push", str(site), "--apply")
     assert code == 0, out
-    assert "update   group         Quizzes (drop_lowest 2 -> 1)" in out.out
+    assert "update   rules         Quizzes (drop_lowest 2 -> 1)" in out.out
     assert g["rules"] == {"drop_lowest": 1, "never_drop": [7]}
     code, out = run(course, "content", "push", str(site))
-    assert "same     group         Quizzes" in out.out and "same     course        weight final grade by group: on" in out.out
+    assert "same     rules         Quizzes" in out.out and "same     course        weight final grade by group: on" in out.out
 
 
 def test_bad_drop_rule_is_a_manifest_error(site):
@@ -348,3 +352,15 @@ def test_bad_drop_rule_is_a_manifest_error(site):
     site.write_text(json.dumps(m))
     with pytest.raises(content.ContentError, match="drop_lowest must be a whole number"):
         content.load_manifest(str(site))
+
+
+def test_drop_rule_bigger_than_the_group_is_held_back(run, site):
+    m = json.loads(site.read_text())
+    m["assignment_groups"] = [{"name": "Quizzes", "drop_lowest": 2}]   # the group has 1 assignment
+    site.write_text(json.dumps(m))
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out                     # held back, and the rest of the push still happened
+    assert "keep     rules         Quizzes (drop_lowest 0 -> 2 held back: the group has 1 assignment(s)" in out.out
+    (g,) = course.groups.values()
+    assert g["rules"] == {} and len(course.assignments) == 1
