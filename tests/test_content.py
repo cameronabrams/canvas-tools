@@ -440,3 +440,39 @@ def test_clean_removes_an_empty_module_named_alone(run, site, tmp_path):
     assert "delete   module        Week 0" in out.out
     assert "keep     module        Week 1 (holds" in out.out
     assert [mod["name"] for mod in course.modules.values()] == ["Week 1"]
+
+
+def _with_staff_page(site):
+    (site.parent / "pages/guide.html").write_text("<p>Answers</p>")
+    m = json.loads(site.read_text())
+    m["pages"].append({"title": "Lab 1 TA guide", "file": "pages/guide.html", "publish": False})
+    site.write_text(json.dumps(m))
+    return m
+
+
+def test_publish_leaves_a_staff_page_unpublished_and_unpublishes_a_leak(run, site):
+    _with_staff_page(site)
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    code, out = run(course, "content", "publish", str(site), "--apply")
+    assert code == 0, out
+    assert "same     page          Lab 1 TA guide (staff only)  [unpublished]" in out.out
+    assert not course.pages["lab-1-ta-guide"]["published"] and course.pages["start-here"]["published"]
+    course.pages["lab-1-ta-guide"]["published"] = True          # published by hand
+    code, out = run(course, "content", "publish", str(site), "--apply")
+    assert code == 0, out
+    assert "unpublish page          Lab 1 TA guide (staff only)" in out.out
+    assert not course.pages["lab-1-ta-guide"]["published"]
+
+
+def test_staff_page_in_a_module_or_as_front_page_is_an_error(site):
+    m = _with_staff_page(site)
+    m["modules"][0]["items"].append({"page": "Lab 1 TA guide", "file": "pages/guide.html"})
+    site.write_text(json.dumps(m))
+    with pytest.raises(content.ContentError, match="keep it out of modules"):
+        content.load_manifest(str(site))
+    m["modules"][0]["items"].pop()
+    m["front_page"] = "Lab 1 TA guide"
+    site.write_text(json.dumps(m))
+    with pytest.raises(content.ContentError, match="front page must be published"):
+        content.load_manifest(str(site))

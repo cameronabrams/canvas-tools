@@ -115,6 +115,9 @@ def load_manifest(path, need_files=True):
             raise ContentError(f"{path}: pages need a title and a file")
         need(p["file"], f'page "{p["title"]}"')
         titles[p["title"]] = p["file"]
+        if not isinstance(p.get("publish", True), bool):
+            raise ContentError(f'{path}: page "{p["title"]}": publish must be true or false')
+    staff = {p["title"] for p in m.get("pages") or [] if p.get("publish") is False}
     syl = m.get("syllabus")
     if isinstance(syl, dict):
         if not syl.get("file"):
@@ -141,6 +144,9 @@ def load_manifest(path, need_files=True):
             if kind == "page":
                 if "file" not in item:
                     raise ContentError(f"{where}: a page item needs a file")
+                if item["page"] in staff or item.get("publish") is False:
+                    raise ContentError(f'{where}: page "{item["page"]}" is staff-only ("publish": false), '
+                                       "and publishing a module publishes its pages; keep it out of modules")
                 need(item["file"], where)
                 if titles.setdefault(item["page"], item["file"]) != item["file"]:
                     raise ContentError(f'{where}: page "{item["page"]}" is given two different files')
@@ -174,6 +180,8 @@ def load_manifest(path, need_files=True):
                                        f"({images[os.path.basename(img)]}, {img}); they share one folder")
     if m.get("front_page") and m["front_page"] not in titles:
         raise ContentError(f'{path}: front_page "{m["front_page"]}" is not one of the pages')
+    if m.get("front_page") in staff:
+        raise ContentError(f'{path}: front_page "{m["front_page"]}" is staff-only; the front page must be published')
     return m
 
 
@@ -269,7 +277,7 @@ class Walk:
 
     def act(self, verb, kind, title, state="", do=None):
         note = f"  [{state}]" if state else ""
-        self.say(f"  {verb:<9}{kind:<14}{title}{note}")
+        self.say(f"  {verb + ' ':<9}{kind:<14}{title}{note}")
         if verb in ("same", "extra", "keep"):
             return None
         self.pending.append((verb, kind, title))
@@ -651,8 +659,16 @@ class Walk:
         def gone(kind, title):
             raise ContentError(f'course {self.spec["id"]}: {kind} "{title}" is not in Canvas; run content push first')
 
+        staff = {p["title"] for p in self.spec["pages"] or [] if p.get("publish") is False}
         for title in dict.fromkeys(titles):
             p = pages.get(title) or gone("page", title)
+            if title in staff:      # TAs and teachers can read an unpublished page; students can't
+                if p.get("published"):
+                    self.act("unpublish", "page", f"{title} (staff only)", do=lambda p=p: self.c.put(
+                        f"{self.course}/pages/{p['url']}", {"wiki_page[published]": False}))
+                else:
+                    self.act("same", "page", f"{title} (staff only)", "unpublished")
+                continue
             self._publish("page", title, p.get("published"), lambda p=p: self.c.put(
                 f"{self.course}/pages/{p['url']}", {"wiki_page[published]": True}))
         for mod in mods:

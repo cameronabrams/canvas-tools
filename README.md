@@ -185,6 +185,11 @@ error before anything is sent).
   published.
 - **Due dates**: `YYYY-MM-DD HH:MM` in America/New_York, or `YYYY-MM-DD` for 23:59.
   `"due": null` clears a due date; leaving `due` out leaves Canvas's date alone.
+- **Staff-only pages**: a top-level page with `"publish": false` is pushed as
+  usual, but `publish` never publishes it and unpublishes it if it was
+  published, say by hand. Teachers and TAs can read an unpublished page;
+  students can't. Such a page can't sit in a module, because publishing a
+  module publishes its pages, and it can't be the front page.
 - **Gradebook-only assignments**: top-level `assignments` take the same fields
   as an assignment module item (`description` works too, as inline HTML) but
   sit in no module, so students see them only under Grades. Moving an
