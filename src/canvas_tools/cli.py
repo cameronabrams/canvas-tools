@@ -12,7 +12,7 @@ from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 from .sandbox import SandboxError, clean, seed
-from . import content, course, grades, timetable
+from . import content, course, grades, rollup, timetable
 
 TOKEN_STEPS = """\
 To create a token:
@@ -202,6 +202,22 @@ def cmd_grades_upload(args):
     return 1 if grades.apply_plan(canvas, args.course, plan, overwrite=args.overwrite) else 0
 
 
+def cmd_grades_rollup(args):
+    canvas = _canvas(args)
+    plans, problems, warnings = rollup.build(canvas, args.source, args.target, args.assignment)
+    rollup.show(plans, problems, warnings, args.overwrite)
+    if not args.apply:
+        print("Dry run: nothing was changed. Re-run with --apply to copy the scores above"
+              + ("" if args.overwrite else " (changes to existing scores also need --overwrite)") + ".")
+        return 0
+    bad = []
+    for tid, code, plan in plans:
+        if plan.writes(args.overwrite):
+            print(f'{tid} {code}: {plan.assignment["name"]}')
+            bad += grades.apply_plan(canvas, tid, plan, overwrite=args.overwrite)
+    return 1 if bad else 0
+
+
 def cmd_calendar_timetable(args):
     canvas = _canvas(args)
     with open(args.schedule, encoding="utf-8") as f:
@@ -290,6 +306,17 @@ def build_parser():
     up.add_argument("--overwrite", action="store_true", help="also change grades Canvas already holds")
     up.add_argument("--apply", action="store_true", help="send the grades (default: show the plan only)")
     up.set_defaults(func=cmd_grades_upload)
+    ru = gr_sub.add_parser("rollup", help="copy same-named assignment scores from source courses "
+                                          "(e.g. lab sections) into target courses (e.g. lectures)")
+    ru.add_argument("--source", type=int, action="append", required=True, metavar="ID",
+                    help="course to copy scores from (repeatable)")
+    ru.add_argument("--target", type=int, action="append", required=True, metavar="ID",
+                    help="course to copy scores into (repeatable); each student is found in one of them")
+    ru.add_argument("--assignment", action="append", required=True, metavar="NAME",
+                    help='assignment name, or a pattern such as "Lab Quiz *" (repeatable)')
+    ru.add_argument("--overwrite", action="store_true", help="also change scores a target already holds")
+    ru.add_argument("--apply", action="store_true", help="write the scores (default: show them only)")
+    ru.set_defaults(func=cmd_grades_rollup)
 
     cal = sub.add_parser("calendar", help="class meeting times as calendar events (writes)")
     cal_sub = cal.add_subparsers(dest="calendar_command", required=True)
@@ -334,7 +361,7 @@ def main(argv=None):
     try:
         return args.func(args)
     except (credentials.CredentialError, AuthError, CanvasError, SandboxError, grades.GradeUploadError,
-            timetable.ScheduleError, content.ContentError) as e:
+            timetable.ScheduleError, content.ContentError, rollup.RollupError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

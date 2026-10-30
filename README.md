@@ -89,6 +89,32 @@ canvas-tools grades upload 123456 grades.csv --score-column score --assignment "
   for Canvas's background job and reads every grade back; a mismatch is
   reported and the command exits non-zero.
 
+## Copying scores between courses
+
+```bash
+canvas-tools grades rollup --source 18838 --source 18840 --target 18861 --target 20240 \
+    --assignment "Lab Quiz *" --assignment "Lab * check-off"      # what would be copied
+# ... --apply                  copy new scores and excusals
+# ... --apply --overwrite      also change scores the targets already hold
+```
+
+Each student's score in a source course (a lab section, say) is copied to
+the assignment with the same name in whichever target course they are in.
+Students are matched by Canvas user ID, which is the same person in every
+course. `--assignment` takes names or patterns, matched against the target
+courses' assignments; there is no "copy everything" default, so a column
+something else fills (Gradescope, say) is never touched by accident.
+
+- A blank score in the source is never written, and a target score with
+  nothing in the sources is left alone. `EX` (excused) is copied.
+- A score the target already holds is changed only with `--overwrite`; the
+  dry run shows each one as old -> new.
+- Skipped and reported: a student in more than one target course, the same
+  assignment scored differently in two source courses, and an assignment
+  worth different points in source and target. Also reported: students in a
+  source but no target, and in a target but no source.
+- Writes go through the same bulk-grade job and read-back as `grades upload`.
+
 ## Class meeting times on the Canvas calendar
 
 ```bash
