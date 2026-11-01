@@ -89,6 +89,26 @@ canvas-tools grades upload 123456 grades.csv --score-column score --assignment "
   for Canvas's background job and reads every grade back; a mismatch is
   reported and the command exits non-zero.
 
+## TAs and other staff
+
+```bash
+canvas-tools course people 18838 --role ta     # read only; students are never listed
+canvas-tools staff add tas.csv                 # what would be enrolled
+canvas-tools staff add tas.csv --apply         # enroll, then read back
+canvas-tools staff remove tas.csv --apply      # conclude those enrollments (--delete to delete)
+```
+
+The CSV has `course_id,login,role`, one row per enrollment; the role is `ta`,
+`teacher`, `designer` or `observer` (students are out of scope). Users are
+found by login ID. A teacher's token can only look up people who already
+share a course with it. Anyone else shows as "unverified" in the dry run,
+and `--apply` asks Canvas to enroll them by login anyway. Canvas then
+either enrolls them or answers "not found". Enrollments are requested as
+active (no invitation) without a notification. In an unpublished course
+Canvas holds them as `creation_pending` until it is published; the
+read-back shows the state each one ended in. A bad row (no login, unknown
+role, login not found) is reported and the other rows still go ahead.
+
 ## Copying scores between courses
 
 ```bash

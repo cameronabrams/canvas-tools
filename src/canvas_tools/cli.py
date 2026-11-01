@@ -12,7 +12,7 @@ from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 from .sandbox import SandboxError, clean, seed
-from . import content, course, grades, rollup, timetable
+from . import content, course, grades, rollup, staff, timetable
 
 TOKEN_STEPS = """\
 To create a token:
@@ -165,6 +165,26 @@ def cmd_course_show(args):
     return 0
 
 
+def cmd_course_people(args):
+    for role, name, login, state in staff.people(_canvas(args), args.course, args.role):
+        print(f"  {role:<9} {name:<32} {login:<12} {state}")
+    return 0
+
+
+def cmd_staff(args):
+    canvas = _canvas(args)
+    removing = args.staff_command == "remove"
+    steps = staff.plan(canvas, staff.read_rows(args.csv), removing=removing)
+    staff.show(steps)
+    if not args.apply:
+        how = ("conclude (keeps the record)" if not args.delete else "delete") if removing else "enroll, as active"
+        print(f"Dry run: nothing was changed. Re-run with --apply to {how}.")
+        return 0
+    failed = staff.apply(canvas, steps, task="delete" if getattr(args, "delete", False) else "conclude")
+    errors = [s for s in steps if s[1] == "error"]
+    return 1 if failed or errors else 0
+
+
 def cmd_export_gradebook(args):
     canvas = _canvas(args)
     print(f"Fetching gradebook for course {args.course} from {canvas.base_url}...", file=sys.stderr)
@@ -280,6 +300,21 @@ def build_parser():
     show.add_argument("course", help="course ID")
     show.add_argument("--json", action="store_true", help="print JSON, e.g. to diff before and after a push")
     show.set_defaults(func=cmd_course_show)
+    ppl = cs_sub.add_parser("people", help="the course's TAs, teachers, designers and observers (no students)")
+    ppl.add_argument("course", help="course ID")
+    ppl.add_argument("--role", action="append", choices=list(staff.ROLES), help="only this role (repeatable)")
+    ppl.set_defaults(func=cmd_course_people)
+
+    st = sub.add_parser("staff", help="enroll or remove TAs and other non-student roles from a CSV (writes)")
+    st_sub = st.add_subparsers(dest="staff_command", required=True)
+    for name, text in [("add", "enroll each row's user, found by login ID, in its course and role"),
+                       ("remove", "conclude (or with --delete, delete) each row's enrollment")]:
+        x = st_sub.add_parser(name, help=text)
+        x.add_argument("csv", help="CSV with columns course_id,login,role (role: ta, teacher, designer, observer)")
+        if name == "remove":
+            x.add_argument("--delete", action="store_true", help="delete the enrollment instead of concluding it")
+        x.add_argument("--apply", action="store_true", help="make the changes (default: show them only)")
+        x.set_defaults(func=cmd_staff, delete=False)
 
     export = sub.add_parser("export", help="read-only exports")
     export_sub = export.add_subparsers(dest="export_command", required=True)
@@ -361,7 +396,8 @@ def main(argv=None):
     try:
         return args.func(args)
     except (credentials.CredentialError, AuthError, CanvasError, SandboxError, grades.GradeUploadError,
-            timetable.ScheduleError, content.ContentError, rollup.RollupError) as e:
+            timetable.ScheduleError, content.ContentError, rollup.RollupError,
+            staff.StaffError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
