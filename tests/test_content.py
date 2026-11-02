@@ -476,3 +476,21 @@ def test_staff_page_in_a_module_or_as_front_page_is_an_error(site):
     site.write_text(json.dumps(m))
     with pytest.raises(content.ContentError, match="front page must be published"):
         content.load_manifest(str(site))
+
+
+def test_module_with_only_a_header_and_a_tool_assignment(run, site):
+    m = json.loads(site.read_text())
+    m["modules"].append({"name": "Week 6: Midterm exam", "items": [
+        {"header": "Midterm week"},
+        {"assignment": "Lab 6", "points": 40, "submission": "external_tool", "group": "Quizzes"}]})
+    site.write_text(json.dumps(m))
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    code, out = run(course, "content", "publish", str(site), "--apply")
+    assert code == 0, out
+    week6 = next(mod for mod in course.modules.values() if mod["name"] == "Week 6: Midterm exam")
+    assert week6["published"] and [i["type"] for i in week6["items"]] == ["SubHeader", "Assignment"]
+    code, out = run(course, "content", "push", str(site))
+    assert code == 0 and "nothing to do" in out.out
+    assert "Lab 6 (not linked to its tool yet: link it by hand)" in out.out
