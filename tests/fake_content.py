@@ -34,6 +34,7 @@ class FakeContentCourse:
         self.course = {"id": 42, "course_code": "SBX", "syllabus_body": None, "default_view": "modules",
                        "apply_assignment_group_weights": False}
         self.pages, self.groups, self.assignments, self.modules = {}, {}, {}, {}
+        self.settings = {"hide_final_grades": False, "default_due_time": "23:59:59"}
         self.folders = {"": next(self.ids)}  # path -> id
         self.files, self.blobs, self.pending = {}, {}, {}
         self.writes = []
@@ -70,6 +71,11 @@ class FakeContentCourse:
                 if "course[apply_assignment_group_weights]" in f:
                     self.course["apply_assignment_group_weights"] = _bool(f["course[apply_assignment_group_weights]"])
             return self.course
+        if rest == "settings":
+            if method == "PUT":
+                for k, v in f.items():
+                    self.settings[k] = {"true": True, "false": False}.get(v, v)
+            return self.settings
         if rest == "pages":
             if method == "POST":
                 url = re.sub(r"[^a-z0-9]+", "-", f["wiki_page[title]"].lower()).strip("-")

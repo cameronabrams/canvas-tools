@@ -27,12 +27,14 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 from .client import CanvasError
+from .course import SETTINGS
 
 TZ = ZoneInfo("America/New_York")
 SUBMISSION_TYPES = ("on_paper", "none", "external_tool")   # external_tool: linked by hand
 ITEM_KEYS = ("page", "assignment", "url", "header", "file")   # "file" last: pages have a file too
 PAGE_FILES = "page files"                    # default folder for images in pages
 GROUP_RULES = ("drop_lowest", "drop_highest")
+COURSE_SETTINGS = SETTINGS                  # the ones course show reads
 LOCKED = {"locked": True, "hidden": False}  # unpublished: students cannot open it
 LINK_ONLY = {"locked": False, "hidden": True}
 _IMG = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"']+)\2""", re.IGNORECASE)
@@ -111,12 +113,20 @@ def load_manifest(path, need_files=True):
 
     titles, in_modules = {}, set()
     for p in m.get("pages") or []:
-        if "title" not in p or "file" not in p:
-            raise ContentError(f"{path}: pages need a title and a file")
-        need(p["file"], f'page "{p["title"]}"')
-        titles[p["title"]] = p["file"]
+        if "title" not in p:
+            raise ContentError(f"{path}: every page needs a title")
         if not isinstance(p.get("publish", True), bool):
             raise ContentError(f'{path}: page "{p["title"]}": publish must be true or false')
+        if "file" not in p:
+            if p.get("publish") is not False:
+                raise ContentError(f'{path}: page "{p["title"]}" needs a file (only a page with '
+                                   '"publish": false can go without one, to unpublish a page that isn\'t ours)')
+            continue
+        need(p["file"], f'page "{p["title"]}"')
+        titles[p["title"]] = p["file"]
+    settings = m.get("settings") or {}
+    if not isinstance(settings, dict) or set(settings) - set(COURSE_SETTINGS):
+        raise ContentError(f"{path}: settings can hold {', '.join(COURSE_SETTINGS)}")
     staff = {p["title"] for p in m.get("pages") or [] if p.get("publish") is False}
     syl = m.get("syllabus")
     if isinstance(syl, dict):
@@ -189,7 +199,8 @@ def course_spec(manifest, course):
     """The manifest for one course: {{vars}} filled in, items normalized."""
     v = course["vars"]
     spec = {k: _subst_all(manifest.get(k), v, f"course {course['id']}")
-            for k in ("syllabus", "syllabus_keep_existing", "group_weights", "front_page", "assignment_groups",
+            for k in ("syllabus", "syllabus_keep_existing", "group_weights", "settings", "front_page",
+                      "assignment_groups",
                       "assignments", "pages", "modules", "page_files_folder")}
     spec["id"], spec["vars"], spec["_dir"] = course["id"], v, manifest["_dir"]
     for mod in spec["modules"] or []:
@@ -290,12 +301,17 @@ class Walk:
     def page_specs(self):
         seen = {}
         for p in self.spec["pages"] or []:
-            seen.setdefault(p["title"], p["file"])
+            if "file" in p:             # a page without one isn't ours: see foreign_pages
+                seen.setdefault(p["title"], p["file"])
         for mod in self.spec["modules"] or []:
             for item in mod.get("items") or []:
                 if item["_type"] == "Page":
                     seen.setdefault(item["page"], item["file"])
         return seen
+
+    def foreign_pages(self):
+        """Pages the manifest only unpublishes (no file): their content is left alone."""
+        return [p["title"] for p in self.spec["pages"] or [] if "file" not in p]
 
     def existing_pages(self):
         pages = {}
@@ -596,7 +612,20 @@ class Walk:
 
     # the whole course ----------------------------------------------------------
 
+    def push_settings(self):
+        want = self.spec["settings"] or {}
+        if not want:
+            return
+        have = self.c.get(f"{self.course}/settings") or {}
+        for k, v in want.items():
+            if have.get(k) == v:
+                self.act("same", "setting", f"{k}: {json.dumps(v)}")
+            else:
+                self.act("update", "setting", f"{k}: {json.dumps(have.get(k))} -> {json.dumps(v)}",
+                         do=lambda k=k, v=v: self.c.put(f"{self.course}/settings", {k: v}))
+
     def push(self):
+        self.push_settings()
         self.push_groups()
         self.push_pages()
         self.push_syllabus()
@@ -671,6 +700,15 @@ class Walk:
                 continue
             self._publish("page", title, p.get("published"), lambda p=p: self.c.put(
                 f"{self.course}/pages/{p['url']}", {"wiki_page[published]": True}))
+        for title in self.foreign_pages() if not only_modules else []:
+            p = pages.get(title)
+            if p is None:
+                self.act("same", "page", f"{title} (not in this course)")
+            elif p.get("published"):
+                self.act("unpublish", "page", f"{title} (content left alone)", do=lambda p=p: self.c.put(
+                    f"{self.course}/pages/{p['url']}", {"wiki_page[published]": False}))
+            else:
+                self.act("same", "page", f"{title} (content left alone)", "unpublished")
         for mod in mods:
             for item in mod.get("items") or []:
                 if item["_type"] == "File":

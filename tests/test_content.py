@@ -494,3 +494,62 @@ def test_module_with_only_a_header_and_a_tool_assignment(run, site):
     code, out = run(course, "content", "push", str(site))
     assert code == 0 and "nothing to do" in out.out
     assert "Lab 6 (not linked to its tool yet: link it by hand)" in out.out
+
+
+def test_a_page_without_a_file_is_only_unpublished(run, site):
+    m = json.loads(site.read_text())
+    m["pages"].append({"title": "DU Instructional Template Home Page", "publish": False})
+    site.write_text(json.dumps(m))
+    course = FakeContentCourse()
+    course.pages["du-instructional-template-home-page"] = {
+        "url": "du-instructional-template-home-page", "title": "DU Instructional Template Home Page",
+        "body": "<p>Drexel template</p>", "published": True, "front_page": False}
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert "Template" not in out.out                                      # push leaves it alone
+    code, out = run(course, "content", "publish", str(site), "--apply")
+    assert code == 0, out
+    assert "unpublish page          DU Instructional Template Home Page (content left alone)" in out.out
+    tpl = course.pages["du-instructional-template-home-page"]
+    assert not tpl["published"] and tpl["body"] == "<p>Drexel template</p>"
+    code, out = run(course, "content", "clean", str(site), "--apply")
+    assert code == 0, out
+    assert "du-instructional-template-home-page" in course.pages          # not ours: never deleted
+
+
+def test_unpublish_only_page_missing_from_a_course_is_fine(run, site):
+    m = json.loads(site.read_text())
+    m["pages"].append({"title": "DU Instructional Template Home Page", "publish": False})
+    site.write_text(json.dumps(m))
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    code, out = run(course, "content", "publish", str(site), "--apply")
+    assert code == 0, out
+    assert "same     page          DU Instructional Template Home Page (not in this course)" in out.out
+
+
+def test_page_without_a_file_must_be_unpublish_only(site):
+    m = json.loads(site.read_text())
+    m["pages"].append({"title": "Orphan"})
+    site.write_text(json.dumps(m))
+    with pytest.raises(content.ContentError, match="needs a file"):
+        content.load_manifest(str(site))
+
+
+def test_course_settings(run, site):
+    m = json.loads(site.read_text())
+    m["settings"] = {"hide_final_grades": True}
+    site.write_text(json.dumps(m))
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site))
+    assert "update   setting       hide_final_grades: false -> true" in out.out
+    assert course.settings["hide_final_grades"] is False
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert course.settings["hide_final_grades"] is True
+    code, out = run(course, "content", "push", str(site))
+    assert "same     setting       hide_final_grades: true" in out.out
+    m["settings"] = {"hide_final_grade": True}
+    site.write_text(json.dumps(m))
+    with pytest.raises(content.ContentError, match="settings can hold"):
+        content.load_manifest(str(site))

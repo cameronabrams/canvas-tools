@@ -236,6 +236,12 @@ error before anything is sent).
   published, say by hand. Teachers and TAs can read an unpublished page;
   students can't. Such a page can't sit in a module, because publishing a
   module publishes its pages, and it can't be the front page.
+- **Pages that aren't ours**: a top-level page with `"publish": false` and no
+  `file`, e.g. `{"title": "DU Instructional Template Home Page", "publish": false}`,
+  is never created, changed or deleted: `publish` only unpublishes it, and
+  notes a course that doesn't have it.
+- **Course settings**: `"settings": {"hide_final_grades": true}` is applied by
+  push. It accepts the settings `course show` lists; clean leaves them alone.
 - **Gradebook-only assignments**: top-level `assignments` take the same fields
   as an assignment module item (`description` works too, as inline HTML) but
   sit in no module, so students see them only under Grades. Moving an
