@@ -34,3 +34,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `canvas-tools content clean <manifest>`: delete what a manifest created, keeping modules and groups that hold other things, assignments with submissions or grades, the syllabus and folders; resets the home view if the front page goes. Needs no local files.
 - Client file upload and download. The token is sent only to the Canvas host, never to the file storage service the upload and download URLs point at.
 - A standard-library Canvas client with Link-header pagination and backoff on throttling (429, or 403 "Rate Limit Exceeded").
+- `content`: manifest file paths (syllabus, pages, module files, description files, page images) take `{{vars}}`, so each course can have its own file; every course's resolved path is checked before anything is sent.

@@ -180,6 +180,38 @@ def test_undefined_var_stops_before_any_write(run, site):
     assert course.writes == []
 
 
+def test_file_paths_take_each_courses_vars(run, site):
+    d = site.parent
+    (d / "syllabus-A.html").write_text("<p>Syllabus for lecture A</p>")
+    (d / "pages/img-A").mkdir()
+    (d / "pages/img-A/map.png").write_bytes(b"\x89PNG fake")
+    (d / "pages/room-A.html").write_text('<p>Room for {{lecture}} <img src="img-{{lecture}}/map.png"></p>')
+    m = json.loads(site.read_text())
+    m["syllabus"] = {"file": "syllabus-{{lecture}}.html", "keep_existing": True}
+    m["pages"].append({"title": "Room", "file": "pages/room-{{lecture}}.html"})
+    site.write_text(json.dumps(m))
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert course.course["syllabus_body"].startswith("<p>Syllabus for lecture A</p>")
+    assert "Room for A" in course.pages["room"]["body"]
+    assert any(f["display_name"] == "map.png" for f in course.files.values())
+    m["courses"].append({"id": 43, "vars": {"lecture": "B", "quiz_due": "2027-01-05 14:00"}})
+    site.write_text(json.dumps(m))
+    with pytest.raises(content.ContentError, match="no such file pages/room-B.html for course 43"):
+        content.load_manifest(site)
+    (d / "pages/room-B.html").write_text('<p><img src="img-{{lecture}}/map.png"></p>')
+    with pytest.raises(content.ContentError, match="no such file syllabus-B.html for course 43"):
+        content.load_manifest(site)
+    (d / "syllabus-B.html").write_text("<p>B</p>")
+    with pytest.raises(content.ContentError, match="no such file pages/img-B/map.png"):
+        content.load_manifest(site)
+    m["courses"][1]["vars"] = {"quiz_due": "2027-01-05 14:00"}           # no lecture
+    site.write_text(json.dumps(m))
+    with pytest.raises(content.ContentError, match=r"course 43: \{\{lecture\}\} is not defined"):
+        content.load_manifest(site)
+
+
 def test_manifest_errors(tmp_path):
     p = tmp_path / "m.json"
     p.write_text(json.dumps({"courses": [42], "modules": [{"name": "W", "items": [{"file": "nope.pdf"}]}]}))

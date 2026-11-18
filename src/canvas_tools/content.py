@@ -101,9 +101,15 @@ def load_manifest(path, need_files=True):
         raise ContentError(f"{path}: no courses listed")
     m["courses"] = courses
 
+    def resolved(rel, where):
+        """{course id: the path with that course's {{vars}} filled in}."""
+        return {c["id"]: substitute(rel, c["vars"], f"{where}, course {c['id']}") for c in courses}
+
     def need(rel, where):
-        if need_files and not os.path.isfile(os.path.join(base, rel)):
-            raise ContentError(f"{where}: no such file {rel} (paths are relative to the manifest)")
+        for cid, real in resolved(rel, where).items():
+            if need_files and not os.path.isfile(os.path.join(base, real)):
+                for_course = f" for course {cid}" if real != rel else ""
+                raise ContentError(f"{where}: no such file {real}{for_course} (paths are relative to the manifest)")
 
     def check_assignment(item, where):
         if item.get("submission", "none") not in SUBMISSION_TYPES:
@@ -175,19 +181,21 @@ def load_manifest(path, need_files=True):
         check_assignment(a, where)
         if a["assignment"] in in_modules:
             raise ContentError(f'{where}: "{a["assignment"]}" is also a module item; list it in one place')
-    images = {}
-    for rel in set(titles.values()):
-        if not os.path.isfile(os.path.join(base, rel)):
-            continue
-        with open(os.path.join(base, rel), encoding="utf-8") as f:
-            for mm in _IMG.finditer(f.read()):
-                img = _local_image(rel, mm[3])
-                if img is None:
-                    continue
-                need(img, f"image in {rel}")
-                if images.setdefault(os.path.basename(img), img) != img:
-                    raise ContentError(f"{path}: two page images are named {os.path.basename(img)} "
-                                       f"({images[os.path.basename(img)]}, {img}); they share one folder")
+    for c in courses:                             # each course's pages, with its {{vars}} filled in
+        images = {}
+        for rel in sorted({substitute(r, c["vars"], f"course {c['id']}") for r in titles.values()}):
+            if not os.path.isfile(os.path.join(base, rel)):
+                continue
+            with open(os.path.join(base, rel), encoding="utf-8") as f:
+                for mm in _IMG.finditer(f.read()):
+                    img = _local_image(rel, substitute(mm[3], c["vars"], f"image in {rel}, course {c['id']}"))
+                    if img is None:
+                        continue
+                    if need_files and not os.path.isfile(os.path.join(base, img)):
+                        raise ContentError(f"image in {rel}: no such file {img} (paths are relative to the manifest)")
+                    if images.setdefault(os.path.basename(img), img) != img:
+                        raise ContentError(f"{path}: two page images are named {os.path.basename(img)} "
+                                           f"({images[os.path.basename(img)]}, {img}); they share one folder")
     if m.get("front_page") and m["front_page"] not in titles:
         raise ContentError(f'{path}: front_page "{m["front_page"]}" is not one of the pages')
     if m.get("front_page") in staff:

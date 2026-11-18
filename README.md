@@ -182,8 +182,10 @@ canvas-tools content clean manifest.json --apply        # delete what the manife
 ```
 
 The manifest is JSON. File paths are relative to it; `{{name}}` is filled in
-from each course's `vars`, in strings and in page HTML (an undefined name is an
-error before anything is sent).
+from each course's `vars`, in strings, in file paths and in page HTML (an
+undefined name is an error before anything is sent). A path such as
+`"syllabus-{{lecture}}.html"` gives each course its own file, and every course's
+file must exist before anything is sent.
 
 ```json
 {
