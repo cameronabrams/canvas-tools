@@ -277,6 +277,8 @@ Sources:
 
 **Posting and hiding grades:** the visibility of grades to students is governed by the assignment's post policy. **[uncertain]** I did not find REST endpoints for posting. Post policies are managed via GraphQL mutations (`postAssignmentGrades`, `hideAssignmentGrades`) and were not verified in these docs. Check the GraphiQL explorer.
 
+**Verified on drexel.instructure.com (2026-12):** `setAssignmentPostPolicy(input: {assignmentId, postManually})` accepts the legacy numeric assignment ID and a teacher's personal token. The REST assignment object's `post_manually` field reflects the change right away. canvas-tools uses this for the manifest's `post_manually`. Posting grades themselves (`postAssignmentGrades`) is still unverified.
+
 ### 4.4 Gradebook: custom columns, history, audit log
 
 Sources:
