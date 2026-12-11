@@ -42,6 +42,8 @@ class FakeContentCourse:
     def __call__(self, method, path, query, form):
         if path.startswith(("/upload/", "/download/")):
             return self.storage(method, path, form)
+        if path == "/api/graphql":
+            return self.graphql(form["_json"])
         f = {k: v if k.endswith("[]") else v[0] for k, v in form.items()}
         if method != "GET":
             self.writes.append((method, path))
@@ -127,7 +129,7 @@ class FakeContentCourse:
             return g
         if rest == "assignments":
             if method == "POST":
-                a = {"id": next(self.ids), "published": True}
+                a = {"id": next(self.ids), "published": True, "post_manually": False}
                 self._set_assignment(a, f)
                 self.assignments[a["id"]] = a
                 return a
@@ -224,6 +226,19 @@ class FakeContentCourse:
         g["rules"] = {k[6:-1]: int(v[0]) for k, v in form.items() if k.startswith("rules[") and not k.endswith("[]")}
         if "rules[never_drop][]" in form:
             g["rules"]["never_drop"] = [int(x) for x in form["rules[never_drop][]"]]
+
+    def graphql(self, body):
+        """Only setAssignmentPostPolicy, which takes a legacy or relay assignment ID."""
+        self.writes.append(("POST", "/api/graphql"))
+        assert "setAssignmentPostPolicy" in body["query"], body["query"]
+        v = body["variables"]
+        a = self.assignments.get(int(v["assignmentId"]))
+        if a is None:
+            return {"data": {"setAssignmentPostPolicy": None},
+                    "errors": [{"message": "not found"}]}
+        a["post_manually"] = bool(v["postManually"])
+        return {"data": {"setAssignmentPostPolicy": {"postPolicy": {"postManually": a["post_manually"]},
+                                                     "errors": None}}}
 
     def _set_assignment(self, a, f):
         for k, conv in (("name", str), ("points_possible", float), ("due_at", str),

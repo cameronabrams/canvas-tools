@@ -227,7 +227,7 @@ file must exist before anything is sent.
   "assignment_groups": [{"name": "Lecture quizzes", "weight": 20, "drop_lowest": 2}],
   "pages": [{"title": "Start here", "file": "pages/start.html"}],
   "assignments": [{"assignment": "Midterm exam", "points": 100, "submission": "on_paper",
-                   "group": "Exams", "due": null}],
+                   "group": "Exams", "due": null, "post_manually": true}],
   "modules": [
     {"name": "Week 1", "items": [
       {"header": "Lecture 1"},
@@ -264,6 +264,11 @@ file must exist before anything is sent.
   published.
 - **Due dates**: `YYYY-MM-DD HH:MM` in America/New_York, or `YYYY-MM-DD` for 23:59.
   `"due": null` clears a due date; leaving `due` out leaves Canvas's date alone.
+- **Post policy**: `"post_manually": true` on an assignment holds its grades
+  (and comments, such as returned answer sheets) until someone clicks "Post
+  grades"; `false` posts them as they are entered. The dry run shows
+  `post policy  Quiz 1: automatic -> manual`. Leaving it out leaves the policy
+  alone. It is set through Canvas's GraphQL `setAssignmentPostPolicy`.
 - **Staff-only pages**: a top-level page with `"publish": false` is pushed as
   usual, but `publish` never publishes it and unpublishes it if it was
   published, say by hand. Teachers and TAs can read an unpublished page;

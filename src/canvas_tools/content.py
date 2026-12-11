@@ -42,6 +42,15 @@ ITEM_TYPES = {"page": "Page", "file": "File", "assignment": "Assignment", "url":
               "header": "SubHeader"}
 
 
+SET_POST_POLICY = """
+mutation SetPostPolicy($assignmentId: ID!, $postManually: Boolean!) {
+  setAssignmentPostPolicy(input: {assignmentId: $assignmentId, postManually: $postManually}) {
+    postPolicy { postManually }
+    errors { attribute message }
+  }
+}"""
+
+
 class ContentError(Exception):
     pass
 
@@ -114,6 +123,8 @@ def load_manifest(path, need_files=True):
     def check_assignment(item, where):
         if item.get("submission", "none") not in SUBMISSION_TYPES:
             raise ContentError(f"{where}: submission must be one of {', '.join(SUBMISSION_TYPES)}")
+        if not isinstance(item.get("post_manually", False), bool):
+            raise ContentError(f"{where}: post_manually must be true or false")
         if item.get("description_file"):
             need(item["description_file"], where)
 
@@ -503,6 +514,28 @@ class Walk:
                 self.say(f"  note: the course's group weights add up to {total:g}%, not 100%")
 
     def push_assignment(self, item, existing):
+        a = self._push_assignment(item, existing)
+        if "post_manually" in item:
+            self.push_post_policy(item["assignment"], item["post_manually"], existing.get(item["assignment"]), a)
+        return a
+
+    def push_post_policy(self, name, manual, cur, a):
+        """Grades post manually (released with "Post grades") or automatically. Absent: left alone."""
+        label = {True: "manual", False: "automatic", None: "unknown"}
+        have = cur.get("post_manually") if cur is not None else None
+        if cur is not None and have == manual:
+            return self.act("same", "post policy", f"{name}: {label[manual]}")
+        was = label[have] if cur is not None else "course default"
+
+        def do():
+            out = self.c.graphql(SET_POST_POLICY, {"assignmentId": str(a["id"]), "postManually": manual})
+            result = out.get("setAssignmentPostPolicy") or {}
+            if result.get("errors"):
+                raise ContentError(f'assignment "{name}": post policy: '
+                                   + "; ".join(e.get("message", "") for e in result["errors"]))
+        self.act("set", "post policy", f"{name}: {was} -> {label[manual]}", do=do)
+
+    def _push_assignment(self, item, existing):
         name = item["assignment"]
         sub = item.get("submission", "none")
         cur = existing.get(name)

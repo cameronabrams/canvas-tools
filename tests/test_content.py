@@ -585,3 +585,47 @@ def test_course_settings(run, site):
     site.write_text(json.dumps(m))
     with pytest.raises(content.ContentError, match="settings can hold"):
         content.load_manifest(str(site))
+
+
+def _post_manually(site, value):
+    m = json.loads(site.read_text())
+    m["modules"][1]["items"][-1]["post_manually"] = value          # Lecture Quiz 1
+    site.write_text(json.dumps(m))
+
+
+def test_post_policy_is_set_only_when_the_manifest_says(run, site):
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0 and "post policy" not in out.out                   # absent: left alone
+    (a,) = course.assignments.values()
+    assert a["post_manually"] is False
+    _post_manually(site, True)
+    course.writes.clear()
+    code, out = run(course, "content", "push", str(site))
+    assert "set      post policy   Lecture Quiz 1: automatic -> manual" in out.out
+    assert course.writes == []
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    assert a["post_manually"] is True and course.writes == [("POST", "/api/graphql")]
+    code, out = run(course, "content", "push", str(site))
+    assert "same     post policy   Lecture Quiz 1: manual" in out.out
+    _post_manually(site, False)
+    run(course, "content", "push", str(site), "--apply")
+    assert a["post_manually"] is False
+
+
+def test_post_policy_on_a_new_assignment(run, site):
+    _post_manually(site, True)
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site))
+    assert "Lecture Quiz 1: course default -> manual" in out.out
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0, out
+    (a,) = course.assignments.values()
+    assert a["post_manually"] is True
+
+
+def test_post_manually_must_be_a_boolean(site):
+    _post_manually(site, "yes")
+    with pytest.raises(content.ContentError, match="post_manually must be true or false"):
+        content.load_manifest(site)

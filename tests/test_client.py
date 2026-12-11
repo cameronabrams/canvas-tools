@@ -62,3 +62,12 @@ def test_requests_slow_down_as_the_quota_runs_low(fake):
     fake.rate_remaining = 40.0
     canvas.whoami()
     assert slept == [4.0]
+
+
+def test_graphql_errors_are_raised():
+    f = FakeCanvas({"/api/graphql": {"data": None, "errors": [{"message": "insufficient permissions"}]}})
+    try:
+        with pytest.raises(CanvasError, match="GraphQL: insufficient permissions"):
+            Canvas(f.base_url, GOOD_TOKEN).graphql("mutation { x }")
+    finally:
+        f.close()

@@ -105,15 +105,19 @@ class Canvas:
         a, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(self.base_url)
         return (a.scheme, a.netloc) == (b.scheme, b.netloc)
 
-    def request(self, method, path, params=None, data=None):
+    def request(self, method, path, params=None, data=None, json_body=None):
         """Send one request; return (parsed JSON body, response headers)."""
         url = self._url(path)
         query = encode_params(params)
         if query:
             url += ("&" if "?" in url else "?") + query
         body = encode_params(data).encode() if data else None
+        if json_body is not None:
+            body = json.dumps(json_body).encode()
         for attempt in range(self.max_retries + 1):
             req = urllib.request.Request(url, data=body, method=method)
+            if json_body is not None:
+                req.add_header("Content-Type", "application/json")
             req.add_header("Authorization", f"Bearer {self._token}")
             req.add_header("Accept", "application/json")
             req.add_header("User-Agent", USER_AGENT)
@@ -181,6 +185,15 @@ class Canvas:
 
     def delete(self, path, params=None):
         return self.request("DELETE", path, params)[0]
+
+    def graphql(self, query, variables=None):
+        """POST /api/graphql; returns its data, or raises on any GraphQL error."""
+        out = self.request("POST", "/api/graphql", json_body={"query": query, "variables": variables or {}})[0]
+        errors = (out or {}).get("errors")
+        if errors:
+            raise CanvasError(200, "GraphQL: " + "; ".join(e.get("message", str(e)) for e in errors),
+                              self._url("/api/graphql"))
+        return (out or {}).get("data") or {}
 
     def get_all(self, path, params=None, per_page=100):
         """GET every page of a list endpoint, following rel="next" exactly as given."""
