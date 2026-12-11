@@ -35,3 +35,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Client file upload and download. The token is sent only to the Canvas host, never to the file storage service the upload and download URLs point at.
 - A standard-library Canvas client with Link-header pagination and backoff on throttling (429, or 403 "Rate Limit Exceeded").
 - `content`: manifest file paths (syllabus, pages, module files, description files, page images) take `{{vars}}`, so each course can have its own file; every course's resolved path is checked before anything is sent.
+- `grades upload --files DIR [--file-pattern]` / `--file-column`: attach each student's file (a graded answer sheet) to their submission in a comment, with or without a score. Dry run by default; skips files already attached (`--reattach` to send again); reports students with no file, several files or a missing file, and files matching no student; warns when the assignment posts grades automatically; never changes the posting policy; reads every attachment back.
+- The client slows down as `X-Rate-Limit-Remaining` drops below 200, before Canvas starts refusing requests.

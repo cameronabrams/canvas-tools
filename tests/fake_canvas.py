@@ -35,6 +35,7 @@ class FakeCanvas:
         self.routes = routes or {}
         self.app = app
         self.throttle_remaining = throttle_first
+        self.rate_remaining = None          # sent as X-Rate-Limit-Remaining when set
         self.requests = []
         fake = self
 
@@ -59,6 +60,8 @@ class FakeCanvas:
         h.send_response(status)
         h.send_header("Content-Type", "application/json")
         h.send_header("X-Request-Context-Id", "fake")
+        if self.rate_remaining is not None:
+            h.send_header("X-Rate-Limit-Remaining", str(self.rate_remaining))
         for k, v in headers:
             h.send_header(k, v)
         h.send_header("Content-Length", str(len(raw)))

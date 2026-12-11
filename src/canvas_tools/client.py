@@ -120,6 +120,7 @@ class Canvas:
             try:
                 with self._open(req) as resp:
                     raw = resp.read().decode("utf-8")
+                    self._pace(resp.headers.get("X-Rate-Limit-Remaining"))
                     return (json.loads(raw) if raw.strip() else None), resp.headers
             except urllib.error.HTTPError as e:
                 text = e.read().decode("utf-8", "replace")
@@ -129,6 +130,17 @@ class Canvas:
                     continue
                 raise self._error(e, text, url) from None
         raise AssertionError("unreachable")
+
+    PACE_BELOW = 200.0
+
+    def _pace(self, remaining):
+        """Slow down as the rate-limit quota runs low, before Canvas starts refusing."""
+        try:
+            left = float(remaining)
+        except (TypeError, ValueError):
+            return
+        if left < self.PACE_BELOW:
+            self._sleep(min(5.0, (self.PACE_BELOW - left) / 40))
 
     @staticmethod
     def _backoff(attempt, retry_after=None):

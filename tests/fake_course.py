@@ -2,6 +2,8 @@
 
 import itertools
 import re
+from email.policy import default as email_policy
+from email.parser import BytesParser
 
 
 class FakeCourse:
@@ -28,8 +30,34 @@ class FakeCourse:
         ]
         self.progress = {}
         self.ignore_grades_for = set()  # user ids whose grades a bulk job silently drops
+        self.pending, self.files = {}, {}   # comment-file uploads: token -> (aid, uid, name); id -> file
+        self.storage_fails = 0          # the next N uploads to file storage fail
+        self.drop_files_for = set()     # user ids whose comment PUT silently drops the file
+
+    def storage(self, form):
+        """File storage (another host in real Canvas): takes the multipart upload."""
+        from fake_canvas import Error, Raw
+        if self.storage_fails:
+            self.storage_fails -= 1
+            raise Error(500, "storage hiccup")
+        msg = BytesParser(policy=email_policy).parsebytes(
+            b"Content-Type: " + form["_ctype"].encode() + b"\r\n\r\n" + form["_raw"])
+        fields, data = {}, None
+        for part in msg.iter_parts():
+            if part.get_filename():
+                data = part.get_payload(decode=True)
+            else:
+                fields[part.get_param("name", header="content-disposition")] = part.get_content().strip()
+        aid, uid, name = self.pending.pop(fields["token"])
+        x = {"id": next(self.ids), "display_name": name, "filename": name, "size": len(data), "_for": (aid, uid)}
+        self.files[x["id"]] = x
+        return Raw(201, [("Location", f"{self.base_url}/api/v1/files/{x['id']}")])
 
     def __call__(self, method, path, query, form):
+        if path.startswith("/upload/"):
+            return self.storage(form)
+        if mm := re.fullmatch(r"files/(\d+)", path):
+            return self.files[int(mm[1])]
         f = {k: v if k.endswith("[]") else v[0] for k, v in form.items()}
         if method != "GET":
             self.writes.append((method, path))
@@ -112,6 +140,11 @@ class FakeCourse:
                 pid = len(self.progress) + 1
                 self.progress[pid] = {"id": pid, "workflow_state": "queued", "url": f"progress/{pid}"}
                 return self.progress[pid]
+            if mm := m(r"assignments/(\d+)/submissions/(\d+)/comments/files"):
+                token = str(next(self.ids))
+                self.pending[token] = (int(mm[1]), int(mm[2]), f["name"])
+                storage = self.base_url.replace("127.0.0.1", "localhost")     # another host, as in Canvas
+                return {"upload_url": f"{storage}/upload/{token}", "upload_params": {"token": token}}
             if mm := m(r"assignments/(\d+)/submissions"):
                 key = (int(mm[1]), int(f["submission[user_id]"]))
                 self.subs[key] = {"assignment_id": key[0], "workflow_state": "submitted", "score": None}
@@ -124,8 +157,16 @@ class FakeCourse:
                     s["score"] = float(f["submission[posted_grade]"])
                 if f.get("submission[excuse]") == "true":
                     s["excused"] = True
-                if "comment[text_comment]" in f:
-                    s.setdefault("submission_comments", []).append({"comment": f["comment[text_comment]"]})
+                ids = [int(i) for i in f.get("comment[file_ids][]", [])]
+                if ids and key[1] in self.drop_files_for:
+                    ids = []
+                if any(self.files[i]["_for"] != key for i in ids):
+                    from fake_canvas import Error
+                    raise Error(400, "file was uploaded for another submission")
+                if "comment[text_comment]" in f or ids:
+                    s.setdefault("submission_comments", []).append(
+                        {"comment": f.get("comment[text_comment]", ""),
+                         "attachments": [{k: v for k, v in self.files[i].items() if k != "_for"} for i in ids]})
                 return s
             if mm := m(r"custom_gradebook_columns/(\d+)/data/(\d+)"):
                 self.column_data[int(mm[1])][int(mm[2])] = f["column_data[content]"]

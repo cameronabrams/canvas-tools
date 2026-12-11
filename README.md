@@ -10,7 +10,7 @@ manages your API token and exports gradebooks; tools that write to Canvas
 - `canvas-tools auth` gets, checks and forgets your Canvas API token
 - `canvas-tools courses` lists your courses and their IDs
 - `canvas-tools export gradebook` snapshots a course gradebook to CSV + JSON (read-only)
-- `canvas-tools grades upload` posts one assignment's scores from a CSV column, after showing exactly what will change
+- `canvas-tools grades upload` posts one assignment's scores from a CSV column, after showing exactly what will change, and can return graded answer-sheet files with them
 - `canvas-tools calendar timetable` puts class meeting times on each course's Canvas calendar
 - `canvas-tools content` builds pages, files, modules and assignments in many courses from one manifest
 - `canvas-tools sandbox` fills a sandbox course with test data for trying the tools, and removes it
@@ -88,6 +88,37 @@ canvas-tools grades upload 123456 grades.csv --score-column score --assignment "
   while any row is unmatched, invalid or conflicting. After sending, it waits
   for Canvas's background job and reads every grade back; a mismatch is
   reported and the command exits non-zero.
+
+### Returning graded answer sheets
+
+```bash
+# each student's graded_<ID>_*.pdf goes to their submission, in a comment, alongside the score
+canvas-tools grades upload 123456 grades.csv --score-column score --assignment "Exam 1" --files graded/
+canvas-tools grades upload 123456 grades.csv --score-column score --assignment "Exam 1" --files graded/ --apply
+```
+
+- **Which file**: `--files DIR` with `--file-pattern` (default
+  `graded_{id}_*.pdf`, where `{id}` is the student's value in the ID column,
+  with or without leading zeros), or `--file-column`, a CSV column of paths
+  relative to the CSV. `--score-column` is optional: files alone need only
+  `--assignment`.
+- **The preview** lists each student as `attach`, `have` (already attached),
+  `no file`, `several` (more than one file matches) or `missing file`, then
+  files that match no student in the CSV. `several` and `missing file` stop
+  `--apply`.
+- **Reruns are safe**: a student whose submission already has a comment
+  attachment with that file name is skipped, so a run cut short (network, rate
+  limit) can simply be run again. `--reattach` sends them anyway.
+- **Comments**: a student who gets a file gets their `--comment-column` text in
+  the same comment as the file.
+- **Posting**: the tool never posts grades or changes the posting policy. With
+  manual posting, students see score and sheet together when you post. If the
+  assignment posts automatically, the preview warns that each sheet is visible
+  as soon as it is attached.
+- **Pacing**: requests run one at a time and slow down as Canvas's
+  rate-limit quota (`X-Rate-Limit-Remaining`) runs low; a throttled request is
+  retried with backoff. A failed student is reported and the rest continue; five
+  failures in a row stop the run. After sending, every attachment is read back.
 
 ## TAs and other staff
 

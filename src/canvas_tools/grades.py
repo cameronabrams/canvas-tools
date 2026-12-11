@@ -125,6 +125,9 @@ class Plan:
     rows: int = 0                                  # CSV rows with an ID
     missing: int = 0                               # students with no CSV row
     warnings: list = field(default_factory=list)
+    rows_by_uid: dict = field(default_factory=dict)  # matched student -> their CSV row
+    names: dict = field(default_factory=dict)        # matched student -> name
+    comments: dict = field(default_factory=dict)     # matched student -> CSV comment
 
     def writes(self, overwrite):
         kinds = {"new", "excuse"} | ({"change"} if overwrite else set())
@@ -146,12 +149,14 @@ def _current(sub):
 
 
 def build_plan(canvas, course_id, csv_path, score_column, assignment=None, id_column=None,
-               match=None, comment_column=None, include_test_student=False):
+               match=None, comment_column=None, include_test_student=False, file_column=None):
     course = f"courses/{course_id}"
     header, rows = read_csv(csv_path)
-    for col in filter(None, [score_column, id_column, comment_column]):
+    for col in filter(None, [score_column, id_column, comment_column, file_column]):
         if col not in header:
             raise GradeUploadError(f'no column "{col}" in {csv_path}; columns are: {", ".join(header)}')
+    if not score_column and not assignment:
+        raise GradeUploadError("without --score-column, name the assignment with --assignment")
     a = resolve_assignment(canvas, course, assignment, score_column)
     roster = fetch_roster(canvas, course, include_test_student)
     id_column, match = choose_match(header, rows, roster, score_column, id_column, match)
@@ -176,8 +181,12 @@ def build_plan(canvas, course_id, csv_path, score_column, assignment=None, id_co
             continue
         uid = uids[0]
         plan.matched += 1
-        kind, value = parse_score(row.get(score_column))
+        kind, value = parse_score(row.get(score_column)) if score_column else ("skip", None)
         comment = (row.get(comment_column) or "").strip() if comment_column else ""
+        plan.rows_by_uid.setdefault(uid, row)
+        plan.names[uid] = roster[uid]["name"]
+        if comment:
+            plan.comments.setdefault(uid, comment)
         if kind == "invalid":
             plan.invalid.append((n, roster[uid]["name"], value))
             continue

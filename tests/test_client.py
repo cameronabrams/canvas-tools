@@ -51,3 +51,14 @@ def test_bad_token_is_an_auth_error(fake):
 
 def test_token_not_in_repr():
     assert GOOD_TOKEN not in repr(Canvas("https://x", GOOD_TOKEN))
+
+
+def test_requests_slow_down_as_the_quota_runs_low(fake):
+    slept = []
+    canvas = Canvas(fake.base_url, GOOD_TOKEN, sleep=slept.append)
+    fake.rate_remaining = 650.0
+    canvas.whoami()
+    assert slept == []
+    fake.rate_remaining = 40.0
+    canvas.whoami()
+    assert slept == [4.0]

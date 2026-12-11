@@ -24,6 +24,7 @@ def run(monkeypatch, capsys):
 
     def run(course, *argv):
         fake = FakeCanvas(app=course)
+        course.base_url = fake.base_url
         servers.append(fake)
         code = cli.main(["--base-url", fake.base_url, *argv])
         return code, capsys.readouterr().out
@@ -132,3 +133,102 @@ def test_comment_column(run, course, tmp_path):
 ])
 def test_parse_score(cell, expected):
     assert grades.parse_score(cell) == expected
+
+
+# ── returning graded answer sheets ────────────────────────────────────────────
+
+SHEETS = "Student ID,score\n10000,91\n0010001,\n10002,80\n"
+
+
+def sheets(tmp_path, ids=("10000", "0010001", "77777")):
+    d = tmp_path / "graded"
+    d.mkdir()
+    for i in ids:
+        (d / f"graded_{i}_A.pdf").write_bytes(b"%PDF-1.4 sheet " + i.encode())
+    (d / "notes.txt").write_text("not a sheet")
+    return str(d)
+
+
+def attached(course, uid):
+    return [a["display_name"] for c in course.subs.get((7, uid), {}).get("submission_comments", [])
+            for a in c.get("attachments", [])]
+
+
+def test_files_dry_run_reports_each_student_and_writes_nothing(run, course, tmp_path):
+    course.assignments[7]["post_manually"] = False
+    code, out = run(course, "grades", "upload", "42", write(tmp_path, SHEETS), "--score-column", "score",
+                    "--assignment", "7", "--files", sheets(tmp_path))
+    assert code == 0 and course.writes == []
+    assert "Files (graded_{id}_*.pdf in" in out
+    assert "attach       S0" in out and "graded_10000_A.pdf" in out
+    assert "attach       S1" in out and "graded_0010001_A.pdf" in out     # a file with no score
+    assert "no file      S2" in out
+    assert "stray file: graded_77777_A.pdf matches no student in the CSV" in out
+    assert "notes.txt" not in out
+    assert "posts grades automatically: each student sees their file" in out
+
+
+def test_files_are_attached_with_scores_and_a_rerun_skips_them(run, course, tmp_path):
+    course.assignments[7]["post_manually"] = True
+    csv, d = write(tmp_path, SHEETS), sheets(tmp_path, ids=("10000", "0010001"))
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7",
+                    "--files", d, "--apply")
+    assert code == 0, out
+    assert "Verified: all 2 file(s) are attached." in out
+    assert attached(course, 500) == ["graded_10000_A.pdf"] and attached(course, 501) == ["graded_0010001_A.pdf"]
+    assert course.subs[(7, 500)]["score"] == 91.0 and course.subs[(7, 501)]["score"] == 60.0
+    assert "posts grades automatically" not in out
+    assert not any(m for m, p in course.writes if "post_policy" in p or "post" in p.split("/")[-1])
+    course.writes.clear()
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7",
+                    "--files", d, "--apply")
+    assert code == 0, out
+    assert "have         S0" in out and "already attached" in out and "No files to attach." in out
+    assert course.writes == []
+    run(course, "grades", "upload", "42", csv, "--assignment", "7", "--files", d, "--reattach", "--apply")
+    assert attached(course, 500) == ["graded_10000_A.pdf", "graded_10000_A.pdf"]
+
+
+def test_files_without_scores_and_comment_goes_with_the_file(run, course, tmp_path):
+    csv = write(tmp_path, "Student ID,sheet,note\n10000,graded/graded_10000_A.pdf,see me\n10001,,well done\n")
+    sheets(tmp_path, ids=("10000",))
+    code, out = run(course, "grades", "upload", "42", csv, "--assignment", "7", "--file-column", "sheet",
+                    "--comment-column", "note", "--apply")
+    assert code == 0, out
+    (c,) = course.subs[(7, 500)]["submission_comments"]
+    assert c["comment"] == "see me" and [a["display_name"] for a in c["attachments"]] == ["graded_10000_A.pdf"]
+    assert course.subs[(7, 501)]["submission_comments"] == [{"comment": "well done"}]   # no file: text only
+    assert course.subs[(7, 501)]["score"] == 60.0
+
+
+def test_file_problems_block_apply(run, course, tmp_path):
+    d = sheets(tmp_path, ids=("10000",))
+    (tmp_path / "graded/graded_10000_B.pdf").write_bytes(b"%PDF other version")
+    code, out = run(course, "grades", "upload", "42", write(tmp_path, SHEETS), "--assignment", "7",
+                    "--files", d, "--apply")
+    assert code == 1 and "several      S0" in out and "graded_10000_B.pdf" in out
+    assert course.writes == []
+    csv = write(tmp_path, "Student ID,sheet\n10000,graded/nope.pdf\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--assignment", "7", "--file-column", "sheet", "--apply")
+    assert code == 1 and "missing file" in out and course.writes == []
+
+
+def test_a_failed_upload_is_reported_and_the_rest_still_go(run, course, tmp_path):
+    course.storage_fails = 1
+    course.drop_files_for = {501}
+    d = sheets(tmp_path, ids=("10000", "0010001", "10002"))
+    code, out = run(course, "grades", "upload", "42", write(tmp_path, SHEETS), "--assignment", "7",
+                    "--files", d, "--apply")
+    assert code == 1
+    assert "FAILED  S0" in out and "MISMATCH S1: the file is not on the submission" in out
+    assert attached(course, 502) == ["graded_10002_A.pdf"]
+    course.drop_files_for = set()
+    code, out = run(course, "grades", "upload", "42", write(tmp_path, SHEETS), "--assignment", "7",
+                    "--files", d, "--apply")
+    assert code == 0, out
+    assert "have         S2" in out and attached(course, 500) == ["graded_10000_A.pdf"]
+
+
+def test_files_need_an_assignment_without_a_score_column(run, course, tmp_path):
+    code, _ = run(course, "grades", "upload", "42", write(tmp_path, SHEETS), "--files", sheets(tmp_path))
+    assert code == 1

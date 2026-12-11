@@ -3,6 +3,7 @@
 import argparse
 import getpass
 import json
+import os
 import socket
 import sys
 import webbrowser
@@ -12,7 +13,7 @@ from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 from .sandbox import SandboxError, clean, seed
-from . import content, course, grades, rollup, staff, timetable
+from . import content, course, grades, rollup, sheets, staff, timetable
 
 TOKEN_STEPS = """\
 To create a token:
@@ -205,21 +206,37 @@ def cmd_sandbox(args):
 
 
 def cmd_grades_upload(args):
+    files = bool(args.files or args.file_column)
+    if not (args.score_column or files):
+        raise grades.GradeUploadError("give --score-column, --files or --file-column (or a mix)")
     canvas = _canvas(args)
     plan = grades.build_plan(
         canvas, args.course, args.csv, args.score_column, assignment=args.assignment,
         id_column=args.id_column, match=args.match, comment_column=args.comment_column,
-        include_test_student=args.include_test_student,
+        include_test_student=args.include_test_student, file_column=args.file_column,
     )
+    fp = None
+    if files:
+        fp = sheets.build(canvas, args.course, plan, files_dir=args.files, pattern=args.file_pattern,
+                          file_column=args.file_column, csv_dir=os.path.dirname(os.path.abspath(args.csv)),
+                          reattach=args.reattach)
+        sheets.take_comments(plan, fp)
     grades.show_plan(plan, args.overwrite)
+    if fp:
+        sheets.show(fp)
     if not args.apply:
-        print("Dry run: nothing was changed. Re-run with --apply to send the grades above"
+        print("Dry run: nothing was changed. Re-run with --apply to send the above"
               + ("" if args.overwrite else " (changes to existing grades also need --overwrite)") + ".")
         return 0
-    if plan.unmatched or plan.invalid or plan.duplicates:
-        print("Not applying: fix the unmatched, invalid or conflicting rows above first.", file=sys.stderr)
+    if plan.unmatched or plan.invalid or plan.duplicates or (fp and fp.blocking()):
+        print("Not applying: fix the unmatched, invalid or conflicting rows, or the file problems, above first.",
+              file=sys.stderr)
         return 1
-    return 1 if grades.apply_plan(canvas, args.course, plan, overwrite=args.overwrite) else 0
+    scores_or_comments = args.score_column or any(a[0] == "comment" for a in plan.actions)
+    bad = grades.apply_plan(canvas, args.course, plan, overwrite=args.overwrite) if scores_or_comments else []
+    if fp:
+        bad = bad + sheets.apply(canvas, args.course, plan.assignment["id"], fp)
+    return 1 if bad else 0
 
 
 def cmd_grades_rollup(args):
@@ -330,13 +347,21 @@ def build_parser():
     up = gr_sub.add_parser("upload", help="post one assignment's scores from a CSV column")
     up.add_argument("course", help="course ID")
     up.add_argument("csv", help="CSV with a student ID column and a score column")
-    up.add_argument("--score-column", required=True,
+    up.add_argument("--score-column",
                     help='CSV column with the scores; a Canvas-style "Name (id)" header also names the assignment')
     up.add_argument("--assignment", help="assignment ID or exact name (default: the ID in the score column header)")
     up.add_argument("--id-column", help="CSV column identifying students (default: the one that matches best)")
     up.add_argument("--match", choices=grades.MATCH_FIELDS,
                     help="Canvas field the ID column holds (default: the one that matches best)")
     up.add_argument("--comment-column", help="CSV column with a comment to add for each student")
+    up.add_argument("--files", metavar="DIR",
+                    help="attach each student's file from DIR to their submission, in a comment")
+    up.add_argument("--file-pattern", default=sheets.DEFAULT_PATTERN,
+                    help="file name in DIR, with {id} for the student's ID-column value (default: %(default)s)")
+    up.add_argument("--file-column", help="instead of --files: CSV column with each student's file path "
+                                          "(relative to the CSV)")
+    up.add_argument("--reattach", action="store_true",
+                    help="attach files again even when the submission already has one by that name")
     up.add_argument("--include-test-student", action="store_true", help="also grade Student View's Test Student")
     up.add_argument("--overwrite", action="store_true", help="also change grades Canvas already holds")
     up.add_argument("--apply", action="store_true", help="send the grades (default: show the plan only)")
@@ -397,7 +422,7 @@ def main(argv=None):
         return args.func(args)
     except (credentials.CredentialError, AuthError, CanvasError, SandboxError, grades.GradeUploadError,
             timetable.ScheduleError, content.ContentError, rollup.RollupError,
-            staff.StaffError) as e:
+            staff.StaffError, sheets.SheetError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
