@@ -549,6 +549,44 @@ def test_a_page_without_a_file_is_only_unpublished(run, site):
     assert "du-instructional-template-home-page" in course.pages          # not ours: never deleted
 
 
+def _template_is_front_page(site, course):
+    m = json.loads(site.read_text())
+    m["pages"].append({"title": "DU Instructional Template Home Page", "publish": False})
+    site.write_text(json.dumps(m))
+    course.pages["du-instructional-template-home-page"] = {
+        "url": "du-instructional-template-home-page", "title": "DU Instructional Template Home Page",
+        "body": "<p>Drexel template</p>", "published": True, "front_page": True}
+    course.course["default_view"] = "wiki"
+
+
+def test_a_foreign_front_page_is_unpublished_after_ours_replaces_it(run, site):
+    course = FakeContentCourse()
+    _template_is_front_page(site, course)
+    run(course, "content", "push", str(site), "--apply")
+    code, out = run(course, "content", "publish", str(site), "--apply")
+    assert code == 0, out.out + out.err
+    lines = out.out.splitlines()
+    front = next(i for i, l in enumerate(lines) if "front page" in l and "Start here" in l)
+    tpl = next(i for i, l in enumerate(lines) if "unpublish" in l and "Template" in l)
+    assert front < tpl                                                     # replaced first, then unpublished
+    assert course.pages["start-here"]["front_page"]
+    assert not course.pages["du-instructional-template-home-page"]["published"]
+
+
+def test_a_foreign_front_page_with_nothing_to_replace_it_is_kept(run, site):
+    course = FakeContentCourse()
+    _template_is_front_page(site, course)
+    m = json.loads(site.read_text())
+    del m["front_page"]
+    site.write_text(json.dumps(m))
+    run(course, "content", "push", str(site), "--apply")
+    code, out = run(course, "content", "publish", str(site), "--apply")
+    assert code == 0, out.out + out.err
+    assert "DU Instructional Template Home Page (the front page: set front_page in the manifest to replace it)" \
+        in out.out
+    assert course.pages["du-instructional-template-home-page"]["published"]
+
+
 def test_unpublish_only_page_missing_from_a_course_is_fine(run, site):
     m = json.loads(site.read_text())
     m["pages"].append({"title": "DU Instructional Template Home Page", "publish": False})

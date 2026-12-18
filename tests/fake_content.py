@@ -96,6 +96,8 @@ class FakeContentCourse:
                 if "wiki_page[body]" in f:
                     p["body"] = sanitize(f["wiki_page[body]"])
                 if "wiki_page[published]" in f:
+                    if p["front_page"] and not _bool(f["wiki_page[published]"]):
+                        raise Error(400, "The front page cannot be unpublished")
                     p["published"] = _bool(f["wiki_page[published]"])
                 if f.get("wiki_page[front_page]") == "false":
                     p["front_page"] = False

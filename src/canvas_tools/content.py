@@ -741,15 +741,6 @@ class Walk:
                 continue
             self._publish("page", title, p.get("published"), lambda p=p: self.c.put(
                 f"{self.course}/pages/{p['url']}", {"wiki_page[published]": True}))
-        for title in self.foreign_pages() if not only_modules else []:
-            p = pages.get(title)
-            if p is None:
-                self.act("same", "page", f"{title} (not in this course)")
-            elif p.get("published"):
-                self.act("unpublish", "page", f"{title} (content left alone)", do=lambda p=p: self.c.put(
-                    f"{self.course}/pages/{p['url']}", {"wiki_page[published]": False}))
-            else:
-                self.act("same", "page", f"{title} (content left alone)", "unpublished")
         for mod in mods:
             for item in mod.get("items") or []:
                 if item["_type"] == "File":
@@ -787,6 +778,18 @@ class Walk:
             else:
                 self.act("set", "home view", f"front page (was {view})", do=lambda: self.c.put(
                     self.course, {"course[default_view]": "wiki"}))
+        # Last: Canvas refuses to unpublish the front page, so ours must replace it first.
+        for title in self.foreign_pages() if not only_modules else []:
+            p = pages.get(title)
+            if p is None:
+                self.act("same", "page", f"{title} (not in this course)")
+            elif p.get("front_page") and (not front or front == title):
+                self.act("keep", "page", f"{title} (the front page: set front_page in the manifest to replace it)")
+            elif p.get("published"):
+                self.act("unpublish", "page", f"{title} (content left alone)", do=lambda p=p: self.c.put(
+                    f"{self.course}/pages/{p['url']}", {"wiki_page[published]": False}))
+            else:
+                self.act("same", "page", f"{title} (content left alone)", "unpublished")
 
     def clean(self):
         """Delete what the manifest names. Modules and assignment groups that
