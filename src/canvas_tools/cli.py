@@ -13,7 +13,7 @@ from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 from .sandbox import SandboxError, clean, seed
-from . import content, course, grades, offer, rollup, sheets, staff, timetable
+from . import content, course, files, grades, offer, rollup, sheets, staff, timetable
 
 TOKEN_STEPS = """\
 To create a token:
@@ -176,6 +176,19 @@ def cmd_course_state(args):
         return 1 if any(s[2] == "refuse" for s in steps) else 0
     failed = offer.apply(canvas, steps)
     return 1 if failed or any(s[2] == "refuse" for s in steps) else 0
+
+
+def cmd_files_put(args):
+    canvas = _canvas(args)
+    steps, folder = files.plan(canvas, args.course, args.path, args.folder, lock_folder=args.lock_folder)
+    print(f"Course {args.course}:")
+    files.show(steps)
+    if any(s[0] == "refuse" for s in steps):
+        return 1
+    if not args.apply:
+        print("Dry run: nothing was changed. Re-run with --apply to do the above.")
+        return 0
+    return 1 if files.apply(canvas, args.course, args.path, args.folder, steps, folder) else 0
 
 
 def cmd_course_people(args):
@@ -341,6 +354,19 @@ def build_parser():
         state.add_argument("--apply", action="store_true", help="make the change (default: show the plan only)")
         state.set_defaults(func=cmd_course_state)
 
+    fl = sub.add_parser("files", help="course files outside any manifest (writes)")
+    fl_sub = fl.add_subparsers(dest="files_command", required=True)
+    put = fl_sub.add_parser("put", help="upload one file into a locked (staff-only) course folder, "
+                                        "replacing a file of the same name")
+    put.add_argument("path", help="local file")
+    put.add_argument("--course", required=True, type=int, help="course ID")
+    put.add_argument("--folder", required=True, help='folder path in the course\'s Files, e.g. "Instructor only"; '
+                                                     "created locked if missing")
+    put.add_argument("--lock-folder", action="store_true",
+                     help="lock an existing folder that students can see, before uploading")
+    put.add_argument("--apply", action="store_true", help="make the change (default: show the plan only)")
+    put.set_defaults(func=cmd_files_put)
+
     st = sub.add_parser("staff", help="enroll or remove TAs and other non-student roles from a CSV (writes)")
     st_sub = st.add_subparsers(dest="staff_command", required=True)
     for name, text in [("add", "enroll each row's user, found by login ID, in its course and role"),
@@ -441,7 +467,7 @@ def main(argv=None):
         return args.func(args)
     except (credentials.CredentialError, AuthError, CanvasError, SandboxError, grades.GradeUploadError,
             timetable.ScheduleError, content.ContentError, rollup.RollupError,
-            staff.StaffError, sheets.SheetError) as e:
+            staff.StaffError, sheets.SheetError, files.FilesError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

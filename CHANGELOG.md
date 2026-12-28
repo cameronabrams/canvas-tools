@@ -39,6 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The client slows down as `X-Rate-Limit-Remaining` drops below 200, before Canvas starts refusing requests.
 - `content` manifests: `"post_manually": true|false` on an assignment sets its post policy (GraphQL `setAssignmentPostPolicy`); absent leaves it alone. The client gains `graphql()`, which raises on any GraphQL error.
 - `course publish|unpublish ID [ID ...] [--apply]`: change whole courses' state (Canvas events `offer`/`claim`). Dry run shows each course's state and student count; unpublishing is refused once a student has submitted or been graded; each change is read back.
+- `files put PATH --course ID --folder PATH [--lock-folder] [--apply]`: upload one file into a locked course folder, created locked if missing; refuses a folder students can see unless `--lock-folder`; replaces a same-named file, skips an identical one; reads back lock, single copy and size.
 
 ### Fixed
 

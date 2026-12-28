@@ -11,6 +11,7 @@ manages your API token and exports gradebooks; tools that write to Canvas
 - `canvas-tools courses` lists your courses and their IDs
 - `canvas-tools export gradebook` snapshots a course gradebook to CSV + JSON (read-only)
 - `canvas-tools course publish|unpublish` publishes or unpublishes whole courses
+- `canvas-tools files put` uploads one file into a staff-only (locked) course folder
 - `canvas-tools grades upload` posts one assignment's scores from a CSV column, after showing exactly what will change, and can return graded answer-sheet files with them
 - `canvas-tools calendar timetable` puts class meeting times on each course's Canvas calendar
 - `canvas-tools content` builds pages, files, modules and assignments in many courses from one manifest
@@ -217,6 +218,21 @@ is refused. Canvas lets a course be unpublished only while no student has
 submitted or been graded, so `unpublish` refuses such a course before sending
 anything. After `--apply`, every course's state is read back, and any that
 did not change make the command exit non-zero.
+
+## One staff-only file
+
+```bash
+canvas-tools files put kit.zip --course 20240 --folder "Instructor only - Lecture B kit"           # preview
+canvas-tools files put kit.zip --course 20240 --folder "Instructor only - Lecture B kit" --apply
+```
+
+Uploads one file, outside any manifest, into a folder students can't see. A
+missing folder is created locked in the same request; the upload goes ahead
+only once the folder reads back as locked. An existing folder students can
+see is refused; `--lock-folder` locks it first (which hides everything in
+it). A file of the same name is replaced, not copied, and an identical one
+(same size and SHA-256) is left alone, so it is safe to run after every
+rebuild. Afterwards the folder's lock, a single copy and the size are checked.
 
 ## Course content from a manifest
 
