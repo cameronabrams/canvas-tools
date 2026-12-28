@@ -10,6 +10,7 @@ manages your API token and exports gradebooks; tools that write to Canvas
 - `canvas-tools auth` gets, checks and forgets your Canvas API token
 - `canvas-tools courses` lists your courses and their IDs
 - `canvas-tools export gradebook` snapshots a course gradebook to CSV + JSON (read-only)
+- `canvas-tools course publish|unpublish` publishes or unpublishes whole courses
 - `canvas-tools grades upload` posts one assignment's scores from a CSV column, after showing exactly what will change, and can return graded answer-sheet files with them
 - `canvas-tools calendar timetable` puts class meeting times on each course's Canvas calendar
 - `canvas-tools content` builds pages, files, modules and assignments in many courses from one manifest
@@ -201,6 +202,21 @@ students are only counted. Then come the modules and their items, pages,
 assignment groups and weights, assignments, file counts per folder, and the
 syllabus as plain text. It sends GET requests only and prints no URLs, so no
 signed file links.
+
+## Publishing whole courses
+
+```bash
+canvas-tools course publish 18861 20240             # preview: state now, and how many students will see it
+canvas-tools course publish 18861 20240 --apply     # publish (Canvas: "offer"), then read each state back
+canvas-tools course unpublish 18861 --apply         # hide it again (Canvas: "claim")
+```
+
+Publishing makes a course visible to its students; their pending enrollments
+become active. A course already published is left alone, and a concluded one
+is refused. Canvas lets a course be unpublished only while no student has
+submitted or been graded, so `unpublish` refuses such a course before sending
+anything. After `--apply`, every course's state is read back, and any that
+did not change make the command exit non-zero.
 
 ## Course content from a manifest
 

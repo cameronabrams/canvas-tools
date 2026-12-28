@@ -114,3 +114,68 @@ def test_account_level_scheme_still_shows_its_scale(fake, capsys):
     fake.routes[C] = dict(ROUTES[C], grading_standard_id=410)
     assert cli.main(["course", "show", "18861"]) == 0
     assert "an account-level scheme: A 94%, F 0%" in capsys.readouterr().out
+
+
+class Courses:
+    """A few courses whose workflow_state PUT course[event] changes, as Canvas does."""
+
+    def __init__(self, states, submitted=()):
+        self.c = {cid: {"id": cid, "course_code": f"C{cid}", "workflow_state": s, "total_students": 30}
+                  for cid, s in states.items()}
+        self.submitted, self.writes, self.ignore = set(submitted), [], set()
+
+    def __call__(self, method, path, query, form):
+        import re
+        mm = re.fullmatch(r"courses/(\d+)(/students/submissions)?", path)
+        c = self.c[int(mm[1])]
+        if mm[2]:
+            return [{"id": 1}] if c["id"] in self.submitted and query["workflow_state"] == ["graded"] else []
+        if method == "PUT":
+            self.writes.append((c["id"], form["course[event]"][0]))
+            if c["id"] not in self.ignore:
+                c["workflow_state"] = {"offer": "available", "claim": "claimed"}[form["course[event]"][0]]
+        return c
+
+
+@pytest.fixture
+def run(monkeypatch, capsys):
+    monkeypatch.setenv("CANVAS_API_TOKEN", GOOD_TOKEN)
+    servers = []
+
+    def run(app, *argv):
+        f = FakeCanvas(app=app)
+        servers.append(f)
+        code = cli.main(["--base-url", f.base_url, "course", *argv])
+        return code, capsys.readouterr().out
+
+    yield run
+    for s in servers:
+        s.close()
+
+
+def test_publish_dry_run_then_apply_and_read_back(run):
+    app = Courses({18861: "unpublished", 20240: "available", 18838: "completed"})
+    code, out = run(app, "publish", "18861", "20240", "18838")
+    assert code == 1 and app.writes == []                        # the concluded course is refused
+    assert "18861  C18861               publish    unpublished -> published (30 student(s) will see it)" in out
+    assert "20240  C20240               same       published" in out
+    assert "18838  C18838               refuse     is completed" in out
+    code, out = run(app, "publish", "18861", "20240", "--apply")
+    assert code == 0, out
+    assert app.writes == [(18861, "offer")] and "18861  ok         available" in out
+
+
+def test_a_publish_canvas_ignores_is_a_mismatch(run):
+    app = Courses({18861: "unpublished"})
+    app.ignore = {18861}
+    code, out = run(app, "publish", "18861", "--apply")
+    assert code == 1 and "MISMATCH" in out
+
+
+def test_unpublish_refuses_a_course_with_submissions(run):
+    app = Courses({18861: "available", 20240: "available"}, submitted={20240})
+    code, out = run(app, "unpublish", "18861", "20240", "--apply")
+    assert code == 1
+    assert app.writes == [(18861, "claim")]
+    assert "students have submitted or been graded" in out
+    assert app.c[18861]["workflow_state"] == "claimed" and app.c[20240]["workflow_state"] == "available"

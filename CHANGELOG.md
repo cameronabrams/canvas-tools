@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `grades upload --files DIR [--file-pattern]` / `--file-column`: attach each student's file (a graded answer sheet) to their submission in a comment, with or without a score. Dry run by default; skips files already attached (`--reattach` to send again); reports students with no file, several files or a missing file, and files matching no student; warns when the assignment posts grades automatically; never changes the posting policy; reads every attachment back.
 - The client slows down as `X-Rate-Limit-Remaining` drops below 200, before Canvas starts refusing requests.
 - `content` manifests: `"post_manually": true|false` on an assignment sets its post policy (GraphQL `setAssignmentPostPolicy`); absent leaves it alone. The client gains `graphql()`, which raises on any GraphQL error.
+- `course publish|unpublish ID [ID ...] [--apply]`: change whole courses' state (Canvas events `offer`/`claim`). Dry run shows each course's state and student count; unpublishing is refused once a student has submitted or been graded; each change is read back.
 
 ### Fixed
 

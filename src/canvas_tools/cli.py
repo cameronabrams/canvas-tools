@@ -13,7 +13,7 @@ from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 from .sandbox import SandboxError, clean, seed
-from . import content, course, grades, rollup, sheets, staff, timetable
+from . import content, course, grades, offer, rollup, sheets, staff, timetable
 
 TOKEN_STEPS = """\
 To create a token:
@@ -166,6 +166,18 @@ def cmd_course_show(args):
     return 0
 
 
+def cmd_course_state(args):
+    publish = args.course_command == "publish"
+    canvas = _canvas(args)
+    steps = offer.plan(canvas, args.course, publish=publish)
+    offer.show(steps)
+    if not args.apply:
+        print(f"Dry run: nothing was changed. Re-run with --apply to {args.course_command} the courses above.")
+        return 1 if any(s[2] == "refuse" for s in steps) else 0
+    failed = offer.apply(canvas, steps)
+    return 1 if failed or any(s[2] == "refuse" for s in steps) else 0
+
+
 def cmd_course_people(args):
     for role, name, login, state in staff.people(_canvas(args), args.course, args.role):
         print(f"  {role:<9} {name:<32} {login:<12} {state}")
@@ -310,7 +322,7 @@ def build_parser():
     courses.add_argument("--all", action="store_true", help="include courses you are not teaching")
     courses.set_defaults(func=cmd_courses)
 
-    cs = sub.add_parser("course", help="read-only views of one course")
+    cs = sub.add_parser("course", help="look at a course; publish or unpublish courses")
     cs_sub = cs.add_subparsers(dest="course_command", required=True)
     show = cs_sub.add_parser("show", help="settings, navigation, people counts, modules, pages, "
                                           "assignments, files and syllabus text")
@@ -321,6 +333,13 @@ def build_parser():
     ppl.add_argument("course", help="course ID")
     ppl.add_argument("--role", action="append", choices=list(staff.ROLES), help="only this role (repeatable)")
     ppl.set_defaults(func=cmd_course_people)
+    for name, text in (("publish", "make courses visible to their students (Canvas: offer)"),
+                       ("unpublish", "hide courses from their students again; refused once anyone has "
+                                     "submitted or been graded")):
+        state = cs_sub.add_parser(name, help=text + " (writes)")
+        state.add_argument("course", nargs="+", type=int, help="course ID(s)")
+        state.add_argument("--apply", action="store_true", help="make the change (default: show the plan only)")
+        state.set_defaults(func=cmd_course_state)
 
     st = sub.add_parser("staff", help="enroll or remove TAs and other non-student roles from a CSV (writes)")
     st_sub = st.add_subparsers(dest="staff_command", required=True)
