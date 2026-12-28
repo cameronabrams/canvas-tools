@@ -1,6 +1,7 @@
 """files put: upload one local file into a staff-only (locked) course folder.
 
-The folder is created locked, in the same request, so the file is never
+The folder is created locked, in the same request, under an explicit parent
+(given none, Canvas files a new folder under "unfiled"), so the file is never
 visible to students. An existing folder that is not locked is refused unless
 lock_folder=True, which locks it before the upload. A file of the same name
 is replaced, not copied; one already identical (size and SHA-256) is left
@@ -30,6 +31,16 @@ def _folder(canvas, course, path):
     return chain[-1] if chain else None
 
 
+def _parent(canvas, course, path):
+    """The folder that holds path, creating missing ones level by level (not locked)."""
+    parent = canvas.get(f"courses/{course}/folders/root")
+    parts = path.split("/")[:-1]
+    for i, part in enumerate(parts):
+        found = _folder(canvas, course, "/".join(parts[:i + 1]))
+        parent = found or canvas.post(f"courses/{course}/folders", {"name": part, "parent_folder_id": parent["id"]})
+    return parent
+
+
 def _existing(canvas, folder, name):
     return next((f for f in canvas.get_all(f"folders/{folder['id']}/files") if f.get("display_name") == name), None)
 
@@ -47,6 +58,10 @@ def plan(canvas, course, local, folder_path, lock_folder=False):
         raise FilesError("--folder must name a folder; the top folder is not staff-only")
     name, size = os.path.basename(local), os.path.getsize(local)
     steps, folder = [], _folder(canvas, course, folder_path)
+    misfiled = None if folder or folder_path.startswith("unfiled/") else _folder(canvas, course, f"unfiled/{folder_path}")
+    if misfiled is not None:            # made by an earlier canvas-tools that gave no parent
+        folder = misfiled
+        steps.append(("move", "folder", f"unfiled/{folder_path} -> {folder_path}"))
     if folder is None:
         steps.append(("create", "folder", f"{folder_path} (locked: students can't see it)"))
     elif not folder.get("locked"):
@@ -80,10 +95,12 @@ def apply(canvas, course, local, folder_path, steps, folder, say=print):
     verbs = {s[0] for s in steps}
     if "refuse" in verbs:
         return ["refused"]
+    if "move" in verbs:
+        canvas.put(f"folders/{folder['id']}", {"parent_folder_id": _parent(canvas, course, folder_path)["id"]})
     if "create" in verbs:
-        parent, _, leaf = folder_path.rpartition("/")
         folder = canvas.post(f"courses/{course}/folders",
-                             {"name": leaf, "parent_folder_path": parent or None, "locked": True})
+                             {"name": folder_path.rpartition("/")[2],
+                              "parent_folder_id": _parent(canvas, course, folder_path)["id"], "locked": True})
         if not folder.get("locked"):        # never upload into a folder students can see
             folder = canvas.put(f"folders/{folder['id']}", {"locked": True})
     elif "lock" in verbs:

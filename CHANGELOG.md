@@ -44,3 +44,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `content publish`: a page the manifest only unpublishes (such as Drexel's template home page) is unpublished after the manifest's front page replaces it; Canvas refuses to unpublish the front page (HTTP 400). If nothing replaces it, it is kept and the run says so.
+- `files put`: a new folder is created under an explicit parent. Given none, Canvas put it under `unfiled`, so a rerun didn't find it. A folder already misfiled there is moved to where `--folder` says (dry run: `move folder unfiled/X -> X`).

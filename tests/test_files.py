@@ -39,15 +39,27 @@ class Files:
                 raise KeyError(path)
             parts = want.split("/")
             return [self.folders["/".join(parts[:i])] for i in range(len(parts) + 1)]
+        if path == "courses/20240/folders/root":
+            return self.folders[""]
         if path == "courses/20240/folders" and method == "POST":
-            full = "/".join(filter(None, [f.get("parent_folder_path", ""), f["name"]]))
+            if "parent_folder_id" in f:
+                parent = self._folder_by_id(int(f["parent_folder_id"]))[0]
+            else:                           # as Canvas does: no parent given means "unfiled"
+                parent = f.get("parent_folder_path") or "unfiled"
+            full = "/".join(filter(None, [parent, f["name"]]))
             self.folders[full] = {"id": next(self.ids), "full_name": full,
                                   "locked": f.get("locked") == "true" and not self.lock_ignored_on_create}
             return self.folders[full]
         if mm := re.fullmatch(r"folders/(\d+)", path):
             _, folder = self._folder_by_id(int(mm[1]))
             if method == "PUT":
-                folder["locked"] = f["locked"] == "true"
+                if "locked" in f:
+                    folder["locked"] = f["locked"] == "true"
+                if "parent_folder_id" in f:
+                    old = self._folder_by_id(int(mm[1]))[0]
+                    new = "/".join(filter(None, [self._folder_by_id(int(f["parent_folder_id"]))[0],
+                                                 old.rsplit("/", 1)[-1]]))
+                    self.folders[new] = self.folders.pop(old)
             return folder
         if mm := re.fullmatch(r"folders/(\d+)/files", path):
             return [x for x in self.files.values() if x["folder_id"] == int(mm[1])]
@@ -147,3 +159,32 @@ def test_lock_is_set_even_if_canvas_ignores_it_on_create(run):
     code, out = run(app, "--apply")
     assert code == 0, out
     assert app.folders[FOLDER]["locked"] and app.uploads_into_unlocked == 0
+
+
+def test_rerun_after_apply_finds_the_folder(run):
+    app = Files()
+    run(app, "--apply")
+    assert FOLDER in app.folders                                       # at the top, not under unfiled
+    app.writes.clear()
+    code, out = run(app)
+    assert f"same     folder  {FOLDER} (locked)" in out and "same     file    kit.zip" in out
+
+
+def test_nested_folder_is_created_under_its_parent(run, capsys):
+    app = Files()
+    app.folders["Staff"] = {"id": 7, "locked": False}
+    fake_argv = ["--folder", "Staff/Kit"]
+    code, out = run(app, *fake_argv, "--apply")
+    assert code == 0, out
+    assert app.folders["Staff/Kit"]["locked"] and not app.folders["Staff"]["locked"]
+
+
+def test_a_folder_misfiled_under_unfiled_is_moved_back(run):
+    app = Files()
+    app.folders["unfiled"] = {"id": 8, "locked": False}
+    app.folders[f"unfiled/{FOLDER}"] = {"id": 9, "locked": True}
+    code, out = run(app)
+    assert f"move     folder  unfiled/{FOLDER} -> {FOLDER}" in out and app.writes == []
+    code, out = run(app, "--apply")
+    assert code == 0, out
+    assert app.folders[FOLDER]["id"] == 9 and f"unfiled/{FOLDER}" not in app.folders
