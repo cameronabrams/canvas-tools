@@ -16,30 +16,6 @@ wheels = [
 ]
 
 [[package]]
-name = "canvas-tools"
-version = "0.0.0"
-source = { editable = "." }
-dependencies = [
-    { name = "tzdata", marker = "sys_platform == 'win32'" },
-]
-
-[package.optional-dependencies]
-keyring = [
-    { name = "keyring" },
-]
-test = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "keyring", marker = "extra == 'keyring'" },
-    { name = "pytest", marker = "extra == 'test'" },
-    { name = "tzdata", marker = "sys_platform == 'win32'" },
-]
-provides-extras = ["keyring", "test"]
-
-[[package]]
 name = "cffi"
 version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -179,6 +155,30 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/83/28/38fdce17e60f6b825e69fc3b7f75e70a6612759980704697e1de4cbfaf6e/cryptography-50.0.2-pp311-pypy311_pp73-manylinux_2_34_aarch64.whl", hash = "sha256:7c6d0330c472d96f6a6afe24d80dfdf15176c33096f0a4397ae4c60f3dd3be48", size = 4715341, upload-time = "2026-09-30T15:29:52.522Z" },
     { url = "https://files.pythonhosted.org/packages/b6/b1/d9121a717e0f893c64bd6ca7702614778d7df2a5c309128a002421788516/cryptography-50.0.2-pp311-pypy311_pp73-manylinux_2_34_x86_64.whl", hash = "sha256:1ba34f04897fcdaa73f74145c25f3ec146fbd56593853e88adc2e811303c5f42", size = 4726322, upload-time = "2026-09-30T15:29:54.263Z" },
 ]
+
+[[package]]
+name = "drexel-canvas-tools"
+version = "0.0.0"
+source = { editable = "." }
+dependencies = [
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
+]
+
+[package.optional-dependencies]
+keyring = [
+    { name = "keyring" },
+]
+test = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "keyring", marker = "extra == 'keyring'" },
+    { name = "pytest", marker = "extra == 'test'" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
+]
+provides-extras = ["keyring", "test"]
 
 [[package]]
 name = "exceptiongroup"

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Packaging for release: the PyPI name is `drexel-canvas-tools` (`canvas-tools` is taken there), while the command stays `canvas-tools` and the import stays `canvas_tools`. MIT license.
+- Documentation on Read the Docs (Sphinx, furo): a user guide drawn from the README, the Canvas API notes, a module reference and this changelog.
+- GitHub workflows: `tests.yaml` runs the suite on Python 3.10–3.13 on every push to main. `release.yaml` runs on a `v*` tag; it tests, builds, publishes to PyPI, makes a GitHub Release and rebuilds the docs.
 - Repository skeleton: README, CHANGELOG, `pyproject.toml`, `scripts/release.sh`.
 - `canvas-tools auth login|status|logout`: create a Canvas API token with guided steps, verify it against Canvas before storing it, and keep it in the OS keyring (optional `keyring` extra) or an owner-only `~/.config/canvas-tools/credentials.json`. `CANVAS_API_TOKEN`/`CANVAS_BASE_URL` override for scripts; tokens are stored per Canvas URL.
 - `canvas-tools courses`: list your courses and their IDs.

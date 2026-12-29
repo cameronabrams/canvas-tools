@@ -3,18 +3,33 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "canvas-tools"
+name = "drexel-canvas-tools"
 version = "0.0.0"
-description = "Tools built on the Canvas LMS REST API."
+description = "Command-line tools for instructors running courses on Canvas LMS: grades, content, staff, announcements."
 readme = "README.md"
 requires-python = ">=3.10"
-authors = [{ name = "Cameron F. Abrams" }]
+authors = [{ name = "Cameron F. Abrams", email = "cfa22@drexel.edu" }]
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["canvas", "lms", "instructure", "grades", "teaching"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Intended Audience :: Education",
+    "Topic :: Education",
+]
 
 dependencies = ["tzdata; sys_platform == 'win32'"]
 
 [project.optional-dependencies]
 keyring = ["keyring"]
 test = ["pytest"]
+
+[project.urls]
+"Source" = "https://github.com/cameronabrams/canvas-tools"
+"Documentation" = "https://drexel-canvas-tools.readthedocs.io/en/latest/"
+"Bug Tracker" = "https://github.com/cameronabrams/canvas-tools/issues"
 
 [project.scripts]
 canvas-tools = "canvas_tools.cli:main"

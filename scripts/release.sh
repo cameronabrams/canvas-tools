@@ -18,9 +18,11 @@
 #   4. Creates tag v<version>
 #   5. Pushes the commit and the tag to origin
 #
-# The repository is private and nothing is published to PyPI; a tag names the
-# commit that a given version refers to. PUSHING THE TAG IS THE OUTWARD-FACING
-# STEP: it needs a human's decision, not a session's.
+# The pushed tag triggers .github/workflows/release.yaml, which runs the tests,
+# builds the package, publishes it to PyPI as drexel-canvas-tools, creates a
+# GitHub Release with the CHANGELOG notes, and triggers a ReadTheDocs build.
+# PUSHING THE TAG IS THE OUTWARD-FACING STEP: it needs a human's decision, not
+# a session's.
 
 set -euo pipefail
 

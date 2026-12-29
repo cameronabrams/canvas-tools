@@ -2,29 +2,40 @@
 
 > Tools built on the Canvas LMS (Instructure) REST API
 
-canvas-tools is a collection of command-line utilities for instructors working
-with Canvas courses through its REST API. It is at an early stage: today it
-manages your API token and exports gradebooks; tools that write to Canvas
-(bulk grade upload, due-date shifting, assignment and quiz creation) come next.
+[![PyPI version](https://img.shields.io/pypi/v/drexel-canvas-tools.svg)](https://pypi.org/project/drexel-canvas-tools/)
+[![Tests](https://github.com/cameronabrams/canvas-tools/actions/workflows/tests.yaml/badge.svg)](https://github.com/cameronabrams/canvas-tools/actions/workflows/tests.yaml)
+[![Documentation status](https://readthedocs.org/projects/drexel-canvas-tools/badge/?version=latest)](https://drexel-canvas-tools.readthedocs.io/en/latest/)
+
+canvas-tools is a command-line tool for instructors who run courses on Canvas.
+It was built for courses at Drexel University, and its default Canvas URL is
+Drexel's, but it works with any Canvas instance. Every command that changes
+Canvas shows what it would do and changes nothing until you add `--apply`;
+afterwards it reads the result back and reports anything that did not take.
 
 - `canvas-tools auth` gets, checks and forgets your Canvas API token
 - `canvas-tools courses` lists your courses and their IDs
-- `canvas-tools export gradebook` snapshots a course gradebook to CSV + JSON (read-only)
+- `canvas-tools course show|people` looks at a course's settings, content and staff
 - `canvas-tools course publish|unpublish` publishes or unpublishes whole courses
-- `canvas-tools files put` uploads one file into a staff-only (locked) course folder
+- `canvas-tools staff add|remove` enrolls or removes TAs and other staff from a CSV
+- `canvas-tools export gradebook` snapshots a course gradebook to CSV + JSON (read-only)
 - `canvas-tools grades upload` posts one assignment's scores from a CSV column, after showing exactly what will change, and can return graded answer-sheet files with them
+- `canvas-tools grades rollup` copies same-named assignment scores from several courses into one
 - `canvas-tools calendar timetable` puts class meeting times on each course's Canvas calendar
-- `canvas-tools content` builds pages, files, modules and assignments in many courses from one manifest
+- `canvas-tools content push|publish|clean` builds pages, files, modules and assignments in many courses from one manifest
+- `canvas-tools files put` uploads one file into a staff-only (locked) course folder
+- `canvas-tools announce` sends every student a course announcement or a private Inbox message
 - `canvas-tools sandbox` fills a sandbox course with test data for trying the tools, and removes it
 
-No third-party dependencies; Python 3.10+.
+No third-party dependencies; Python 3.10+. Full documentation:
+<https://drexel-canvas-tools.readthedocs.io/>.
+
+<!-- guide-start -->
 
 ## Install
 
 ```bash
-git clone git@github.com:cameronabrams/canvas-tools.git
-cd canvas-tools
-pip install -e .            # or: pip install -e '.[keyring]' to store the token in the OS keyring
+pip install drexel-canvas-tools               # the command is canvas-tools
+pip install 'drexel-canvas-tools[keyring]'    # also store the token in the OS keyring
 ```
 
 ## Your API token
@@ -408,20 +419,27 @@ then submits, grades, comments on and excuses work for Student View's Test
 Student. `clean` deletes only what `seed` made. Both show their plan without
 `--apply`, and both refuse to run on a course with real students.
 
-Anything that writes to a course changes a live Canvas instance; future write
-tools will default to a dry run, and are best tried against a test instance first.
+Anything that writes to a course changes a live Canvas instance. Every
+command that writes shows its plan first and does nothing without `--apply`;
+new uses are best tried in a sandbox course first.
 
 ## Documentation
 
-Notes on the Canvas API — authentication, pagination, rate limits and the
-endpoints these tools use — are in [docs/canvas-api-notes.md](docs/canvas-api-notes.md).
+The full documentation is at <https://drexel-canvas-tools.readthedocs.io/>.
+Notes on the Canvas API (authentication, pagination, rate limits and the
+endpoints these tools use) are in [docs/canvas-api-notes.md](docs/canvas-api-notes.md).
 
 ## Development
 
 ```bash
+git clone https://github.com/cameronabrams/canvas-tools.git
+cd canvas-tools
 pip install -e '.[test]'
 pytest
 ```
 
-Changes are recorded in [CHANGELOG.md](CHANGELOG.md). Releases are cut with
-`./scripts/release.sh <version>`.
+Changes are recorded in [CHANGELOG.md](CHANGELOG.md). A release is cut with
+`./scripts/release.sh <version>`: it rotates the changelog, sets the version,
+tags and pushes. The pushed tag runs the release workflow, which tests,
+builds, publishes to PyPI as `drexel-canvas-tools`, makes a GitHub Release
+and rebuilds the documentation.
