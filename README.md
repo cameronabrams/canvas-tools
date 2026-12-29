@@ -427,7 +427,7 @@ new uses are best tried in a sandbox course first.
 
 The full documentation is at <https://canvas-tools.readthedocs.io/>.
 Notes on the Canvas API (authentication, pagination, rate limits and the
-endpoints these tools use) are in [docs/canvas-api-notes.md](docs/canvas-api-notes.md).
+endpoints these tools use) are in [docs/canvas-api-notes.md](https://github.com/cameronabrams/canvas-tools/blob/main/docs/canvas-api-notes.md).
 
 ## Development
 
@@ -438,7 +438,7 @@ pip install -e '.[test]'
 pytest
 ```
 
-Changes are recorded in [CHANGELOG.md](CHANGELOG.md). A release is cut with
+Changes are recorded in [CHANGELOG.md](https://github.com/cameronabrams/canvas-tools/blob/main/CHANGELOG.md). A release is cut with
 `./scripts/release.sh <version>`: it rotates the changelog, sets the version,
 tags and pushes. The pushed tag runs the release workflow, which tests,
 builds, publishes to PyPI as `drexel-canvas-tools`, makes a GitHub Release
