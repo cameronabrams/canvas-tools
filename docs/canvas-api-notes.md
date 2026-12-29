@@ -417,6 +417,7 @@ Source: <https://developerdocs.instructure.com/services/canvas/resources/modules
   - `GET|PUT|DELETE .../items/:id`
   - `module_item[type]` is one of `File`, `Page`, `Discussion`, `Assignment`, `Quiz`, `SubHeader`, `ExternalUrl`, `ExternalTool`.
   - `module_item[content_id]` is required except for ExternalUrl, Page and SubHeader. Pages use `page_url`; external items use `external_url`.
+- `module[unlock_at]`: canvas-tools sends ISO 8601 with an offset, and Canvas returns UTC (`...Z`). Clearing sends an empty string, which is not yet verified on Drexel's Canvas. A module lock applies to students only: teachers can still grade assignments in a locked module. Students see the module grayed out with its unlock date.
 - Other: `PUT .../modules/:id/relock`; `GET /api/v1/courses/:course_id/module_item_sequence`.
 
 ### 4.8 Pages (wiki)

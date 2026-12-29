@@ -1,6 +1,7 @@
 """An in-memory course 42 with pages, files, modules and assignments."""
 
 import itertools
+from datetime import datetime, timezone
 import re
 import urllib.parse
 from email.parser import BytesParser
@@ -145,8 +146,10 @@ class FakeContentCourse:
             return a
         if rest == "modules":
             if method == "POST":
-                mod = {"id": next(self.ids), "name": f["module[name]"], "published": False, "items": []}
+                mod = {"id": next(self.ids), "name": f["module[name]"], "published": False, "unlock_at": None,
+                       "items": []}
                 self.modules[mod["id"]] = mod
+                self._set_unlock(mod, f)
                 return self._module(mod)
             return [self._module(x) for x in self.modules.values()]
         if mm := m(r"modules/(\d+)"):
@@ -155,6 +158,7 @@ class FakeContentCourse:
                 return self._module(self.modules.pop(mod["id"]))
             if "module[published]" in f:
                 mod["published"] = _bool(f["module[published]"])
+            self._set_unlock(mod, f)
             return self._module(mod)
         if mm := m(r"modules/(\d+)/items"):
             mod = self.modules[int(mm[1])]
@@ -259,6 +263,13 @@ class FakeContentCourse:
 
     def _file(self, x):
         return dict(x, url=f"{self.base_url}/courses/42/files/{x['id']}/download?verifier=abc")
+
+    def _set_unlock(self, mod, f):
+        if f.get("module[unlock_at]") == "":      # an empty unlock_at clears it
+            mod["unlock_at"] = None
+        elif "module[unlock_at]" in f:            # Canvas hands times back in UTC
+            mod["unlock_at"] = datetime.fromisoformat(f["module[unlock_at]"]).astimezone(
+                timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def _module(self, mod):
         return {k: v for k, v in mod.items() if k != "items"}

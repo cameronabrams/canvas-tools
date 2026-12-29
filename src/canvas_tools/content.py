@@ -223,6 +223,9 @@ def course_spec(manifest, course):
                       "assignments", "pages", "modules", "page_files_folder")}
     spec["id"], spec["vars"], spec["_dir"] = course["id"], v, manifest["_dir"]
     for mod in spec["modules"] or []:
+        if "unlock_at" in mod:            # null clears it; no "unlock_at" leaves Canvas alone
+            mod["_unlock"] = mod["unlock_at"] and parse_when(
+                mod["unlock_at"], f'course {course["id"]}, module "{mod["name"]}": unlock_at')
         for item in mod.get("items") or []:
             kind = _item_kind(item, mod["name"])
             item["_type"] = ITEM_TYPES[kind]
@@ -249,6 +252,23 @@ def parse_due(text):
     except ValueError:
         raise ContentError(f"due date {text!r}: use YYYY-MM-DD HH:MM or YYYY-MM-DD") from None
     return d.replace(tzinfo=TZ)
+
+
+def parse_when(text, where):
+    """A moment: ISO 8601 with an offset, or 'YYYY-MM-DD HH:MM' meaning America/New_York."""
+    try:
+        d = datetime.fromisoformat(str(text).strip())
+    except ValueError:
+        d = None
+    if d is None or len(str(text).strip()) == 10:
+        raise ContentError(f"{where}: {text!r} is not a time: use YYYY-MM-DD HH:MM (Eastern) "
+                           "or ISO 8601 with an offset, such as 2027-01-12T18:00:00-05:00")
+    return d if d.tzinfo else d.replace(tzinfo=TZ)
+
+
+def show_when(d):
+    """A moment as Eastern time, e.g. 'Tue 2027-01-12 18:00 EST'."""
+    return d.astimezone(TZ).strftime("%a %Y-%m-%d %H:%M %Z")
 
 
 def _canvas_time(text):
@@ -590,16 +610,28 @@ class Walk:
     def push_module(self, mod, modules, content):
         name = mod["name"]
         cur = modules.get(name)
+        want = mod.get("_unlock")
         if cur is None:
             def create():
-                m = self.c.post(f"{self.course}/modules", {"module[name]": name})
+                data = {"module[name]": name}
+                if want:
+                    data["module[unlock_at]"] = want.isoformat()
+                m = self.c.post(f"{self.course}/modules", data)
                 if m.get("published"):
                     m = self.c.put(f"{self.course}/modules/{m['id']}", {"module[published]": False})
                 return m
-            cur = self.act("create", "module", name, "unpublished", create)
+            cur = self.act("create", "module", name, "unpublished" + _lock_note(want), create)
             items = []
         else:
-            self.act("same", "module", name, _pub(cur.get("published")))
+            have = _canvas_time(cur.get("unlock_at"))
+            state = _pub(cur.get("published"))
+            if "_unlock" in mod and have != want:
+                old, new = (show_when(t) if t else "none" for t in (have, want))
+                self.act("update", "module", f"{name} (unlock_at: {old} -> {new})", state,
+                         lambda: self.c.put(f"{self.course}/modules/{cur['id']}",
+                                            {"module[unlock_at]": want.isoformat() if want else ""}))
+            else:
+                self.act("same", "module", name, state + _lock_note(have))
             items = [i for i in self.c.get_all(f"{self.course}/modules/{cur['id']}/items")
                      if i["id"] not in self._unlinked]
         for pos, item in enumerate(mod.get("items") or [], 1):
@@ -729,6 +761,13 @@ class Walk:
         def gone(kind, title):
             raise ContentError(f'course {self.spec["id"]}: {kind} "{title}" is not in Canvas; run content push first')
 
+        # Before any write: a module whose lock in Canvas is not the manifest's
+        # would open early (or late), so publish waits for push to set it.
+        for mod in mods:
+            m = modules.get(mod["name"]) or gone("module", mod["name"])
+            if "_unlock" in mod and _canvas_time(m.get("unlock_at")) != mod["_unlock"]:
+                raise ContentError(f'course {self.spec["id"]}: module "{mod["name"]}" unlock_at in Canvas is not '
+                                   "the manifest's; run content push first")
         staff = {p["title"] for p in self.spec["pages"] or [] if p.get("publish") is False}
         for title in dict.fromkeys(titles):
             p = pages.get(title) or gone("page", title)
@@ -751,9 +790,10 @@ class Walk:
                     a = assignments.get(item["assignment"]) or gone("assignment", item["assignment"])
                     self._publish("assignment", item["assignment"], a.get("published"), lambda a=a: self.c.put(
                         f"{self.course}/assignments/{a['id']}", {"assignment[published]": True}))
-            m = modules.get(mod["name"]) or gone("module", mod["name"])
-            self._publish("module", mod["name"], m.get("published"), lambda m=m: self.c.put(
-                f"{self.course}/modules/{m['id']}", {"module[published]": True}))
+            m = modules.get(mod["name"])
+            lock = _lock_note(_canvas_time(m.get("unlock_at")))
+            self._publish("module", mod["name"] + (f" ({lock[2:]})" if lock else ""), m.get("published"),
+                          lambda m=m: self.c.put(f"{self.course}/modules/{m['id']}", {"module[published]": True}))
             base = f"{self.course}/modules/{m['id']}/items"
             wanted = {(i["_type"], i["title"]) for i in mod.get("items") or []}
             for it in self.c.get_all(base):
@@ -876,6 +916,13 @@ class Walk:
             self.act("same", kind, title, "published")
         else:
             self.act("publish", kind, title, do=do)
+
+
+def _lock_note(when):
+    """'; locked until ...' for a lock still in the future, else ''."""
+    if when and when > datetime.now(TZ):
+        return f"; locked until {show_when(when)}"
+    return ""
 
 
 def _file_state(f):

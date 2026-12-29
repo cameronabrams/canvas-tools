@@ -667,3 +667,72 @@ def test_post_manually_must_be_a_boolean(site):
     _post_manually(site, "yes")
     with pytest.raises(content.ContentError, match="post_manually must be true or false"):
         content.load_manifest(site)
+
+
+def _locked(site, when):
+    m = json.loads(site.read_text())
+    m["modules"][1]["unlock_at"] = when
+    site.write_text(json.dumps(m))
+
+
+def test_module_unlock_at_is_set_shown_in_eastern_and_read_back(run, site):
+    _locked(site, "2099-01-12T18:00:00-05:00")
+    course = FakeContentCourse()
+    code, out = run(course, "content", "push", str(site))
+    assert "create   module        Week 1  [unpublished; locked until Mon 2099-01-12 18:00 EST]" in out.out
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0 and "read back: Canvas matches the manifest" in out.out
+    week0, week1 = course.modules.values()
+    assert week1["unlock_at"] == "2099-01-12T23:00:00Z" and week0["unlock_at"] is None
+
+    _locked(site, "2099-01-19 18:00")                                  # Eastern, without an offset
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert ("update   module        Week 1 (unlock_at: Mon 2099-01-12 18:00 EST -> Mon 2099-01-19 18:00 EST)"
+            in out.out)
+    assert code == 0 and week1["unlock_at"] == "2099-01-19T23:00:00Z"
+
+
+def test_module_unlock_at_absent_leaves_it_and_null_clears_it(run, site):
+    _locked(site, "2099-01-12T18:00:00-05:00")
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    week1 = list(course.modules.values())[1]
+    m = json.loads(site.read_text())
+    del m["modules"][1]["unlock_at"]
+    site.write_text(json.dumps(m))
+    course.writes.clear()
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0 and course.writes == [] and week1["unlock_at"] == "2099-01-12T23:00:00Z"
+    assert "same     module        Week 1  [unpublished; locked until Mon 2099-01-12 18:00 EST]" in out.out
+    _locked(site, None)
+    code, out = run(course, "content", "push", str(site), "--apply")
+    assert code == 0 and week1["unlock_at"] is None and "unlock_at: Mon 2099-01-12 18:00 EST -> none" in out.out
+
+
+def test_publish_a_locked_module_says_until_when(run, site):
+    _locked(site, "2099-01-12T18:00:00-05:00")
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")
+    code, out = run(course, "content", "publish", str(site), "--apply")
+    assert code == 0, out
+    assert "publish  module        Week 1 (locked until Mon 2099-01-12 18:00 EST)" in out.out
+    week1 = list(course.modules.values())[1]
+    assert week1["published"] and week1["unlock_at"] == "2099-01-12T23:00:00Z"
+
+
+def test_publish_refuses_when_canvas_lock_differs_from_the_manifest(run, site):
+    course = FakeContentCourse()
+    run(course, "content", "push", str(site), "--apply")                 # no lock yet
+    _locked(site, "2099-01-12T18:00:00-05:00")
+    course.writes.clear()
+    code, out = run(course, "content", "publish", str(site), "--apply")
+    assert code != 0 and course.writes == []
+    assert 'module "Week 1" unlock_at in Canvas is not the manifest\'s; run content push first' in out.err + out.out
+
+
+def test_bad_unlock_at_stops_before_any_write(run, site):
+    for bad in ("2099-01-12", "next tuesday"):
+        _locked(site, bad)
+        course = FakeContentCourse()
+        code, out = run(course, "content", "push", str(site), "--apply")
+        assert code != 0 and course.writes == [] and "unlock_at" in out.err + out.out

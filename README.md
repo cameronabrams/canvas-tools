@@ -296,6 +296,17 @@ file must exist before anything is sent.
   published.
 - **Due dates**: `YYYY-MM-DD HH:MM` in America/New_York, or `YYYY-MM-DD` for 23:59.
   `"due": null` clears a due date; leaving `due` out leaves Canvas's date alone.
+- **Module unlock dates**: `"unlock_at"` on a module, either as
+  `YYYY-MM-DD HH:MM` in America/New_York or as ISO 8601 with an offset
+  (`2027-01-12T18:00:00-05:00`). `push` sets it, and the dry run shows it in
+  Eastern time (`locked until Tue 2027-01-12 18:00 EST`). `"unlock_at": null`
+  clears it, and leaving it out leaves Canvas's date alone. `publish`
+  publishes a locked module as usual, and its items stay locked until that
+  date. Before writing anything, `publish` checks that each module's lock in
+  Canvas is the manifest's; if one differs, it stops and asks you to run
+  `push` first, so a module never opens early. Students still see a locked
+  module and its item titles, grayed out. Assignments in it stay in the
+  gradebook and can be graded.
 - **Post policy**: `"post_manually": true` on an assignment holds its grades
   (and comments, such as returned answer sheets) until someone clicks "Post
   grades"; `false` posts them as they are entered. The dry run shows
