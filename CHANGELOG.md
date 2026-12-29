@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-29
+
 ### Added
 
 - Packaging for release: the PyPI name is `drexel-canvas-tools` (`canvas-tools` is taken there), while the command stays `canvas-tools` and the import stays `canvas_tools`. MIT license.
