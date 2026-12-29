@@ -234,6 +234,39 @@ it). A file of the same name is replaced, not copied, and an identical one
 (same size and SHA-256) is left alone, so it is safe to run after every
 rebuild. Afterwards the folder's lock, a single copy and the size are checked.
 
+## Messages to every student
+
+```bash
+canvas-tools announce --course 18861 --course 20240 --subject "Welcome" --body-file welcome.html   # preview
+canvas-tools announce --course 18861 --course 20240 --subject "Welcome" --body-file welcome.html --apply
+canvas-tools announce --course 18861 --subject "Quiz 1 moved" --body "..." --via inbox --apply
+canvas-tools announce --course 18861 --subject "Week 2" --body-file w2.html --delay "2027-01-12 18:00" --apply
+```
+
+There are two routes. The default is a course announcement: it is posted on
+the course's Announcements page and emailed to each student according to
+their notification settings, and `--delay` schedules it (Eastern time).
+`--via inbox` sends a Canvas Inbox message instead, as a separate private
+conversation with each student, so replies come back to you alone. It is
+emailed the same way, and it goes out at once.
+
+The body is `--body TEXT` or `--body-file FILE`. A `.html` file is used as it
+is for an announcement. Anything else is plain text, with blank lines between
+paragraphs. Inbox messages are plain text only.
+
+Sending can't be undone, so nothing goes out without `--apply`. These
+courses are refused:
+
+- an unpublished course, because students would not get the message;
+- a course with no students;
+- a course that already has an announcement, or sent Inbox messages, with
+  the same subject. This keeps a rerun from sending twice; `--again` sends
+  anyway.
+
+Afterwards each send is checked. An announcement's title and schedule are
+read back. For an Inbox message, Canvas sends it in the background, so the
+tool waits up to 90 seconds for one copy per student to appear in Sent.
+
 ## Course content from a manifest
 
 ```bash

@@ -13,7 +13,7 @@ from . import credentials
 from .client import AuthError, Canvas, CanvasError, looks_like_canvas
 from .export import default_out_dir, fetch_gradebook, write_export
 from .sandbox import SandboxError, clean, seed
-from . import content, course, files, grades, offer, rollup, sheets, staff, timetable
+from . import announce, content, course, files, grades, offer, rollup, sheets, staff, timetable
 
 TOKEN_STEPS = """\
 To create a token:
@@ -189,6 +189,22 @@ def cmd_files_put(args):
         print("Dry run: nothing was changed. Re-run with --apply to do the above.")
         return 0
     return 1 if files.apply(canvas, args.course, args.path, args.folder, steps, folder) else 0
+
+
+def cmd_announce(args):
+    canvas = _canvas(args)
+    if args.delay and args.via == "inbox":
+        raise announce.AnnounceError("--delay works only for announcements; Inbox messages go out at once")
+    body = announce.read_body(args.body, args.body_file, args.via)
+    delay = announce.parse_delay(args.delay)
+    steps = announce.plan(canvas, args.course, args.subject, via=args.via, again=args.again)
+    announce.show(steps, args.subject, body, delay)
+    refused = any(s[2] == "refuse" for s in steps)
+    if not args.apply:
+        print("Dry run: nothing was sent. Re-run with --apply to send to the courses marked send.")
+        return 1 if refused else 0
+    failed = announce.send(canvas, steps, args.subject, body, via=args.via, delay=delay)
+    return 1 if failed or refused else 0
 
 
 def cmd_course_people(args):
@@ -367,6 +383,23 @@ def build_parser():
     put.add_argument("--apply", action="store_true", help="make the change (default: show the plan only)")
     put.set_defaults(func=cmd_files_put)
 
+    an = sub.add_parser("announce", help="send every student in some courses an announcement or "
+                                         "Inbox message (sends)")
+    an.add_argument("--course", required=True, type=int, action="append", help="course ID (repeatable)")
+    an.add_argument("--subject", required=True, help="the announcement title or message subject")
+    body = an.add_mutually_exclusive_group(required=True)
+    body.add_argument("--body", help="the message text")
+    body.add_argument("--body-file", help="a file holding the message: .html is used as is for an "
+                                          "announcement; other files are plain text, blank lines between paragraphs")
+    an.add_argument("--via", choices=announce.ROUTES, default="announcement",
+                    help="announcement (default; on the course page and emailed) or inbox (a private "
+                         "Inbox message to each student, emailed; replies come to you)")
+    an.add_argument("--delay", help='post the announcement later: "YYYY-MM-DD HH:MM" (Eastern)')
+    an.add_argument("--again", action="store_true",
+                    help="send even if the course already has one with this subject")
+    an.add_argument("--apply", action="store_true", help="send it (default: show what would be sent)")
+    an.set_defaults(func=cmd_announce)
+
     st = sub.add_parser("staff", help="enroll or remove TAs and other non-student roles from a CSV (writes)")
     st_sub = st.add_subparsers(dest="staff_command", required=True)
     for name, text in [("add", "enroll each row's user, found by login ID, in its course and role"),
@@ -467,7 +500,8 @@ def main(argv=None):
         return args.func(args)
     except (credentials.CredentialError, AuthError, CanvasError, SandboxError, grades.GradeUploadError,
             timetable.ScheduleError, content.ContentError, rollup.RollupError,
-            staff.StaffError, sheets.SheetError, files.FilesError) as e:
+            staff.StaffError, sheets.SheetError, files.FilesError,
+            announce.AnnounceError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
