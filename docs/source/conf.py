@@ -30,6 +30,8 @@ templates_path = ['_templates']
 html_static_path = ['_static']
 html_theme = 'furo'
 html_title = f'canvas-tools {release}'
+html_logo = '_static/logo.png'
+html_favicon = '_static/favicon.png'
 html_theme_options = {
     "footer_icons": [
         {
