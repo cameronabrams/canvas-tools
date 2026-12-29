@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/drexel-canvas-tools.svg)](https://pypi.org/project/drexel-canvas-tools/)
 [![Python versions](https://img.shields.io/pypi/pyversions/drexel-canvas-tools.svg)](https://pypi.org/project/drexel-canvas-tools/)
 [![Tests](https://github.com/cameronabrams/canvas-tools/actions/workflows/tests.yaml/badge.svg)](https://github.com/cameronabrams/canvas-tools/actions/workflows/tests.yaml)
-[![Documentation status](https://readthedocs.org/projects/drexel-canvas-tools/badge/?version=latest)](https://drexel-canvas-tools.readthedocs.io/en/latest/)
+[![Documentation status](https://readthedocs.org/projects/canvas-tools/badge/?version=latest)](https://canvas-tools.readthedocs.io/en/latest/)
 
 **canvas-tools** is a command-line tool for instructors who run courses on
 [Canvas LMS](https://www.instructure.com/canvas). It talks to Canvas through

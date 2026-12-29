@@ -4,7 +4,7 @@
 
 [![PyPI version](https://img.shields.io/pypi/v/drexel-canvas-tools.svg)](https://pypi.org/project/drexel-canvas-tools/)
 [![Tests](https://github.com/cameronabrams/canvas-tools/actions/workflows/tests.yaml/badge.svg)](https://github.com/cameronabrams/canvas-tools/actions/workflows/tests.yaml)
-[![Documentation status](https://readthedocs.org/projects/drexel-canvas-tools/badge/?version=latest)](https://drexel-canvas-tools.readthedocs.io/en/latest/)
+[![Documentation status](https://readthedocs.org/projects/canvas-tools/badge/?version=latest)](https://canvas-tools.readthedocs.io/en/latest/)
 
 canvas-tools is a command-line tool for instructors who run courses on Canvas.
 It was built for courses at Drexel University, and its default Canvas URL is
@@ -27,7 +27,7 @@ afterwards it reads the result back and reports anything that did not take.
 - `canvas-tools sandbox` fills a sandbox course with test data for trying the tools, and removes it
 
 No third-party dependencies; Python 3.10+. Full documentation:
-<https://drexel-canvas-tools.readthedocs.io/>.
+<https://canvas-tools.readthedocs.io/>.
 
 <!-- guide-start -->
 
@@ -425,7 +425,7 @@ new uses are best tried in a sandbox course first.
 
 ## Documentation
 
-The full documentation is at <https://drexel-canvas-tools.readthedocs.io/>.
+The full documentation is at <https://canvas-tools.readthedocs.io/>.
 Notes on the Canvas API (authentication, pagination, rate limits and the
 endpoints these tools use) are in [docs/canvas-api-notes.md](docs/canvas-api-notes.md).
 

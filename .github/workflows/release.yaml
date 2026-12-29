@@ -10,7 +10,7 @@ jobs:
   release:
     uses: cameronabrams/workflows/.github/workflows/python-release.yml@main
     with:
-      rtd_slug: drexel-canvas-tools
+      rtd_slug: canvas-tools
       run_tests: true
     secrets: inherit
 

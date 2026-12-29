@@ -28,7 +28,7 @@ test = ["pytest"]
 
 [project.urls]
 "Source" = "https://github.com/cameronabrams/canvas-tools"
-"Documentation" = "https://drexel-canvas-tools.readthedocs.io/en/latest/"
+"Documentation" = "https://canvas-tools.readthedocs.io/en/latest/"
 "Bug Tracker" = "https://github.com/cameronabrams/canvas-tools/issues"
 
 [project.scripts]
