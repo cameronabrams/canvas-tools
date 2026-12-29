@@ -8,6 +8,11 @@ on:
 
 jobs:
   release:
+    # The repo's default token is read-only; the reusable workflow needs these
+    # to create the GitHub Release and to request a PyPI trusted-publishing token.
+    permissions:
+      contents: write
+      id-token: write
     uses: cameronabrams/workflows/.github/workflows/python-release.yml@main
     with:
       rtd_slug: canvas-tools

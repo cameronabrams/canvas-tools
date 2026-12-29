@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The release workflow grants its jobs `contents: write` and `id-token: write` itself. The repo's default token is read-only, so the v0.1.0 release run failed at startup and published nothing; 0.1.1 is the first release on PyPI.
+
 ## [0.1.0] - 2026-12-29
 
 ### Added
