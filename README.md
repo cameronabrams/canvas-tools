@@ -2,7 +2,7 @@
 
 > Tools built on the Canvas LMS (Instructure) REST API
 
-[![PyPI version](https://img.shields.io/pypi/v/drexel-canvas-tools.svg)](https://pypi.org/project/drexel-canvas-tools/)
+[![PyPI version](https://img.shields.io/pypi/v/drexel-canvas-tools.svg?cacheSeconds=3600)](https://pypi.org/project/drexel-canvas-tools/)
 [![Tests](https://github.com/cameronabrams/canvas-tools/actions/workflows/tests.yaml/badge.svg)](https://github.com/cameronabrams/canvas-tools/actions/workflows/tests.yaml)
 [![Documentation status](https://readthedocs.org/projects/canvas-tools/badge/?version=latest)](https://canvas-tools.readthedocs.io/en/latest/)
 
