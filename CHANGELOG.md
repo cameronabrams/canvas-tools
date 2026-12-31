@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `grades upload` refuses, before writing anything, a score above the assignment's points possible or below zero, and lists those rows. Before, it only warned. `--allow-over` permits scores above points possible, for extra credit.
+- README links are absolute, so they work on the PyPI page.
 
 ### Added
 
