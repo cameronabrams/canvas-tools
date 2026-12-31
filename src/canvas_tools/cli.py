@@ -255,6 +255,7 @@ def cmd_grades_upload(args):
         canvas, args.course, args.csv, args.score_column, assignment=args.assignment,
         id_column=args.id_column, match=args.match, comment_column=args.comment_column,
         include_test_student=args.include_test_student, file_column=args.file_column,
+        from_percent=args.from_percent, allow_over=args.allow_over,
     )
     fp = None
     if files:
@@ -269,8 +270,9 @@ def cmd_grades_upload(args):
         print("Dry run: nothing was changed. Re-run with --apply to send the above"
               + ("" if args.overwrite else " (changes to existing grades also need --overwrite)") + ".")
         return 0
-    if plan.unmatched or plan.invalid or plan.duplicates or (fp and fp.blocking()):
-        print("Not applying: fix the unmatched, invalid or conflicting rows, or the file problems, above first.",
+    if plan.unmatched or plan.invalid or plan.duplicates or plan.out_of_range or (fp and fp.blocking()):
+        print("Not applying: fix the unmatched, invalid, refused or conflicting rows, or the file problems, "
+              "above first.",
               file=sys.stderr)
         return 1
     scores_or_comments = args.score_column or any(a[0] == "comment" for a in plan.actions)
@@ -442,6 +444,11 @@ def build_parser():
                     help="attach files again even when the submission already has one by that name")
     up.add_argument("--include-test-student", action="store_true", help="also grade Student View's Test Student")
     up.add_argument("--overwrite", action="store_true", help="also change grades Canvas already holds")
+    up.add_argument("--from-percent", action="store_true",
+                    help="the score column holds percents: each becomes percent x points possible / 100, "
+                         "rounded to 0.01")
+    up.add_argument("--allow-over", action="store_true",
+                    help="allow scores above points possible (extra credit); without it such rows stop the upload")
     up.add_argument("--apply", action="store_true", help="send the grades (default: show the plan only)")
     up.set_defaults(func=cmd_grades_upload)
     ru = gr_sub.add_parser("rollup", help="copy same-named assignment scores from source courses "

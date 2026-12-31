@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `grades upload` refuses, before writing anything, a score above the assignment's points possible or below zero, and lists those rows. Before, it only warned. `--allow-over` permits scores above points possible, for extra credit.
+
+### Added
+
+- `grades upload --from-percent`: the score column holds percents, sent as percent × points possible / 100, rounded to 0.01.
+
 ## [0.1.2] - 2026-12-29
 
 ### Fixed

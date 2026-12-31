@@ -113,10 +113,54 @@ def test_a_grade_canvas_drops_is_reported_as_a_mismatch(run, course, tmp_path):
     assert code == 1 and "MISMATCH S0: sent 91, Canvas has -" in out
 
 
-def test_out_of_range_score_warns(run, course, tmp_path):
+def test_score_above_points_stops_the_upload(run, course, tmp_path):
+    course.assignments[7]["points_possible"] = 6.0
+    csv = write(tmp_path, "Student ID,score\n10000,83.3\n10002,5\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7",
+                    "--apply")
+    assert code == 1 and course.writes == []
+    assert "refused:   CSV row 2, S0: 83.3 is more than the assignment's 6 points" in out
+    assert "row 3" not in out.split("refused:")[-1]
+
+
+def test_allow_over_lets_extra_credit_through(run, course, tmp_path):
     csv = write(tmp_path, "Student ID,score\n10000,120\n")
-    _, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7")
-    assert "120 is outside 0..100" in out
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7",
+                    "--allow-over", "--apply")
+    assert code == 0 and course.subs[(7, 500)]["score"] == 120.0
+
+
+def test_negative_score_is_refused_even_with_allow_over(run, course, tmp_path):
+    csv = write(tmp_path, "Student ID,score\n10000,-3\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7",
+                    "--allow-over", "--apply")
+    assert code == 1 and course.writes == [] and "-3 is negative" in out
+
+
+def test_from_percent_converts_to_points(run, course, tmp_path):
+    course.assignments[7]["points_possible"] = 6.0
+    csv = write(tmp_path, "Student ID,score\n10000,83.3\n10002,16.7\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7",
+                    "--from-percent", "--apply")
+    assert code == 0, out
+    assert "percents, converted to points: percent x 6 / 100" in out
+    assert course.subs[(7, 500)]["score"] == 5.0 and course.subs[(7, 502)]["score"] == 1.0
+
+
+def test_from_percent_refuses_more_than_100(run, course, tmp_path):
+    course.assignments[7]["points_possible"] = 6.0
+    csv = write(tmp_path, "Student ID,score\n10000,104\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7",
+                    "--from-percent", "--apply")
+    assert code == 1 and course.writes == [] and "104 is more than 100%" in out
+
+
+def test_from_percent_needs_points_possible(run, course, tmp_path):
+    course.assignments[7]["points_possible"] = None
+    csv = write(tmp_path, "Student ID,score\n10000,80\n")
+    code, out = run(course, "grades", "upload", "42", csv, "--score-column", "score", "--assignment", "7",
+                    "--from-percent")
+    assert code == 1 and course.writes == []
 
 
 def test_comment_column(run, course, tmp_path):

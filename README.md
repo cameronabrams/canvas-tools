@@ -95,6 +95,15 @@ canvas-tools grades upload 123456 grades.csv --score-column score --assignment "
   and how many rows matched. `--id-column` and `--match` pin them. Leading zeros
   and letter case are ignored.
 - **Cells**: a number of points, `EX` to excuse, or blank to leave alone.
+- **Score limits**: a score above the assignment's points possible stops
+  the upload before anything is written, and the plan lists those rows as
+  `refused`. That catches a CSV of percents sent to, say, a 6-point quiz.
+  `--allow-over` lets such scores through, for extra credit. A negative score
+  is always refused.
+- **Percents**: `--from-percent` reads the score column as percents and
+  sends percent × points possible / 100, rounded to 0.01. For example, 83.3
+  on a 6-point quiz becomes 5. A percent above 100 is refused unless
+  `--allow-over` is given.
   `--comment-column` adds a comment per student.
 - **Safety**: without `--apply` nothing is sent. Grades that differ from ones
   Canvas already holds are only changed with `--overwrite`. `--apply` refuses

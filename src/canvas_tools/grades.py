@@ -121,6 +121,8 @@ class Plan:
     unmatched: list = field(default_factory=list)  # (row number, id value)
     invalid: list = field(default_factory=list)    # (row number, name, cell)
     duplicates: list = field(default_factory=list) # names
+    out_of_range: list = field(default_factory=list)  # (row number, name, score, why): blocks apply
+    from_percent: bool = False                     # CSV scores were percents, converted to points
     matched: int = 0                               # CSV rows matched to a student
     rows: int = 0                                  # CSV rows with an ID
     missing: int = 0                               # students with no CSV row
@@ -149,7 +151,10 @@ def _current(sub):
 
 
 def build_plan(canvas, course_id, csv_path, score_column, assignment=None, id_column=None,
-               match=None, comment_column=None, include_test_student=False, file_column=None):
+               match=None, comment_column=None, include_test_student=False, file_column=None,
+               from_percent=False, allow_over=False):
+    """allow_over: scores above points_possible (extra credit) are allowed, not refused.
+    from_percent: the CSV holds percents; each becomes percent * points_possible / 100."""
     course = f"courses/{course_id}"
     header, rows = read_csv(csv_path)
     for col in filter(None, [score_column, id_column, comment_column, file_column]):
@@ -160,7 +165,11 @@ def build_plan(canvas, course_id, csv_path, score_column, assignment=None, id_co
     a = resolve_assignment(canvas, course, assignment, score_column)
     roster = fetch_roster(canvas, course, include_test_student)
     id_column, match = choose_match(header, rows, roster, score_column, id_column, match)
-    plan = Plan(assignment=a, id_column=id_column, match=match)
+    plan = Plan(assignment=a, id_column=id_column, match=match, from_percent=from_percent)
+    points = a.get("points_possible")
+    if from_percent and not points:
+        raise GradeUploadError(f'--from-percent needs points possible, and "{a["name"]}" has '
+                               f"{_fmt(points)}; set them in Canvas first")
 
     lookup = {}
     for uid, s in roster.items():
@@ -190,6 +199,17 @@ def build_plan(canvas, course_id, csv_path, score_column, assignment=None, id_co
         if kind == "invalid":
             plan.invalid.append((n, roster[uid]["name"], value))
             continue
+        if kind == "grade":
+            name = roster[uid]["name"]
+            if from_percent:
+                if value > 100 and not allow_over:
+                    plan.out_of_range.append((n, name, value, "is more than 100%"))
+                value = round(value * points / 100, 2)
+            if value < 0:
+                plan.out_of_range.append((n, name, value, "is negative"))
+            elif points is not None and value > points and not allow_over and not from_percent:
+                plan.out_of_range.append((n, name, value, f"is more than the assignment's {points:g} points"
+                                          " (a percent? see --from-percent; extra credit: --allow-over)"))
         if uid in seen and seen[uid] != (kind, value):
             plan.duplicates.append(roster[uid]["name"])
             wanted.pop(uid, None)
@@ -198,7 +218,6 @@ def build_plan(canvas, course_id, csv_path, score_column, assignment=None, id_co
         if kind != "skip" or comment:
             wanted[uid] = (kind, value, comment)
 
-    points = a.get("points_possible")
     for uid, (kind, value, comment) in sorted(wanted.items(), key=lambda kv: roster[kv[0]]["name"]):
         name = roster[uid]["name"]
         old = _current(current.get(uid))
@@ -214,8 +233,6 @@ def build_plan(canvas, course_id, csv_path, score_column, assignment=None, id_co
         else:
             label = "new" if old is None else "change"
         plan.actions.append((label, uid, name, old, new, comment))
-        if isinstance(new, float) and points is not None and not 0 <= new <= points:
-            plan.warnings.append(f"{name}: {new:g} is outside 0..{points:g}")
 
     plan.missing = len(set(roster) - set(seen))
     if not a.get("published", True):
@@ -234,6 +251,8 @@ def _fmt(v):
 def show_plan(plan, overwrite, say=print):
     a = plan.assignment
     say(f'Assignment {a["id"]}: {a["name"]} ({_fmt(a.get("points_possible"))} pts)')
+    if plan.from_percent:
+        say(f'Scores in the CSV are percents, converted to points: percent x {_fmt(a.get("points_possible"))} / 100')
     say(f'Matching CSV column "{plan.id_column}" to Canvas {plan.match}: '
         f"{plan.matched} of {plan.rows} rows matched")
     counts = {}
@@ -253,6 +272,8 @@ def show_plan(plan, overwrite, say=print):
         say(f"  unmatched: CSV row {n}, {plan.id_column} = {value!r}")
     for n, name, cell in plan.invalid:
         say(f"  invalid:   CSV row {n}, {name}: {cell!r} is not a number of points or EX")
+    for n, name, value, why in plan.out_of_range:
+        say(f"  refused:   CSV row {n}, {name}: {value:g} {why}")
     for name in plan.duplicates:
         say(f"  conflict:  {name} has several rows with different scores; skipped")
     if plan.missing:
