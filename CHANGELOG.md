@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
 ### Changed
 
 - `grades upload` refuses, before writing anything, a score above the assignment's points possible or below zero, and lists those rows. Before, it only warned. `--allow-over` permits scores above points possible, for extra credit.
